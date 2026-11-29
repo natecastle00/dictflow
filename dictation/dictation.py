@@ -12,6 +12,7 @@ import logging
 import threading
 import datetime
 import urllib.request
+import urllib.parse
 import urllib.error
 import numpy as np
 import sounddevice as sd
@@ -20,6 +21,7 @@ import pystray
 from PIL import Image, ImageDraw
 import tkinter as tk
 from live import LiveTranscriber
+from dictionary import Dictionary
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar"))
 try:
     import radar
@@ -32,6 +34,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE = os.path.join(BASE_DIR, "dictation.log")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 HISTORY_FILE = os.path.join(BASE_DIR, "history.txt")
+DICT_PATH = os.path.join(BASE_DIR, "dictionary.json")
 
 handlers = [logging.FileHandler(LOG_FILE, encoding="utf-8")]
 if sys.stdout is not None:
@@ -42,7 +45,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=handlers
 )
-logger = logging.getLogger("DeepgramDictation")
+logger = logging.getLogger("DeepgramFlow")
 
 def load_config():
     default_config = {
@@ -73,6 +76,7 @@ def load_config():
     return default_config
 
 config = load_config()
+dictionary = Dictionary(DICT_PATH, fuzzy=config.get("dictionary_fuzzy", True))
 
 # Audio Synthesizer via sounddevice
 AUDIO_SR = 44100
@@ -287,7 +291,7 @@ class HistoryWindow:
             return
 
         self.window = tk.Toplevel(self.root)
-        self.window.title("Histórico de Transcrições - Deepgram Dictation")
+        self.window.title("Histórico de Transcrições - Deepgram Flow")
         self.window.geometry("620x450")
         self.window.configure(bg="#18181b")
 
@@ -407,7 +411,7 @@ def create_tray_image(state="idle"):
     return image
 
 # Core Controller
-class DeepgramDictationApp:
+class DeepgramFlowApp:
     def __init__(self, tk_root):
         self.root = tk_root
         self.hud = DictationHUD(self.root)
@@ -449,6 +453,12 @@ class DeepgramDictationApp:
         self.root.after(0, lambda: self.hud.show_live(typed, text))
 
     def _live_final(self, text):
+        msg = dictionary.command(text)
+        if msg:
+            play_sound("success")
+            self.root.after(0, lambda: self.hud.show_result(msg, "📖 DICIONÁRIO"))
+            return
+        text = dictionary.apply(text)
         prefix = " " if self.live_typed else ""
         self.live_typed.append(text)
         self.typer.type_text(prefix + text)
@@ -469,7 +479,7 @@ class DeepgramDictationApp:
         if not self.api_key:
             return
         try:
-            lt = LiveTranscriber(self.api_key, config, self._live_interim, self._live_final, self._live_error)
+            lt = LiveTranscriber(self.api_key, {**config, "keyterms": dictionary.keyterms()}, self._live_interim, self._live_final, self._live_error)
             lt.start()
             self.live = lt
             logger.info("Streaming ao vivo conectado (%s, %s).", config.get("model", "nova-3"), config.get("language", "pt-BR"))
@@ -613,7 +623,7 @@ class DeepgramDictationApp:
                 threading.Thread(target=live.stop, args=(1.0,), daemon=True).start()
             play_sound("empty")
             self.root.after(0, self.hud.show_empty)
-            self.update_tray_state("idle", f"Deepgram Dictation ({plat.HOTKEY_LABEL}) - Pronto")
+            self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Pronto")
             return
 
         if live is not None:
@@ -633,7 +643,7 @@ class DeepgramDictationApp:
                 return
             play_sound("empty")
             self.root.after(0, self.hud.show_empty)
-            self.update_tray_state("idle", f"Deepgram Dictation ({plat.HOTKEY_LABEL}) - Nenhuma fala")
+            self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
             return
         play_sound("success")
         save_to_history(text)
@@ -673,7 +683,8 @@ class DeepgramDictationApp:
             smart = str(config.get("smart_format", True)).lower()
             punct = str(config.get("punctuate", True)).lower()
 
-            url = f"https://api.deepgram.com/v1/listen?model={model}&language={lang}&smart_format={smart}&punctuate={punct}"
+            kt = "".join("&keyterm=" + urllib.parse.quote(k) for k in dictionary.keyterms()) if model == "nova-3" else ""
+            url = f"https://api.deepgram.com/v1/listen?model={model}&language={lang}&smart_format={smart}&punctuate={punct}{kt}"
             req = urllib.request.Request(
                 url,
                 data=wav_bytes,
@@ -712,12 +723,19 @@ class DeepgramDictationApp:
                 if alts:
                     transcript = alts[0].get("transcript", "").strip()
 
+            msg = dictionary.command(transcript) if transcript else None
+            if msg:
+                play_sound("success")
+                self.root.after(0, lambda: self.hud.show_result(msg, "📖 DICIONÁRIO"))
+                self.update_tray_state("idle", msg)
+                return
+            transcript = dictionary.apply(transcript)
             logger.info(f"Transcrição ({elapsed:.2f}s): '{transcript}'")
 
             if not transcript:
                 play_sound("empty")
                 self.root.after(0, self.hud.show_empty)
-                self.update_tray_state("idle", f"Deepgram Dictation ({plat.HOTKEY_LABEL}) - Nenhuma fala")
+                self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
                 return
 
             # Sucesso
@@ -746,7 +764,7 @@ class DeepgramDictationApp:
             self.root.after(0, lambda: self.hud.show_error(str(e)))
             self.update_tray_state("error", f"Erro: {e}")
             time.sleep(2)
-            self.update_tray_state("idle", f"Deepgram Dictation ({plat.HOTKEY_LABEL}) - Pronto")
+            self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Pronto")
 
     def open_history(self, icon=None, item=None):
         self.root.after(0, self.history_win.show)
@@ -757,8 +775,16 @@ class DeepgramDictationApp:
         except Exception as e:
             logger.error(f"Erro ao abrir config: {e}")
 
+    def open_dictionary(self, icon=None, item=None):
+        try:
+            if not os.path.exists(DICT_PATH):
+                dictionary.save()
+            plat.open_file(DICT_PATH)
+        except Exception as e:
+            logger.error(f"Erro ao abrir dicionário: {e}")
+
     def exit_app(self, icon=None, item=None):
-        logger.info("Encerrando Deepgram Dictation...")
+        logger.info("Encerrando Deepgram Flow...")
         if self.is_recording:
             self._stop_recording_internal()
         if self.hook:
@@ -769,7 +795,7 @@ class DeepgramDictationApp:
         os._exit(0)
 
     def run(self):
-        logger.info(f"Iniciando Deepgram Dictation com HUD e {plat.HOTKEY_LABEL}...")
+        logger.info(f"Iniciando Deepgram Flow com HUD e {plat.HOTKEY_LABEL}...")
         
         # Inicia Gancho de Baixo Nível
         self.hook = plat.Hotkeys(
@@ -784,6 +810,7 @@ class DeepgramDictationApp:
         menu = pystray.Menu(
             pystray.MenuItem(f"🎙️ Alternar Gravação ({plat.HOTKEY_LABEL})", lambda icon, item: self.toggle_recording()),
             pystray.MenuItem("📋 Ver Histórico de Transcrições", self.open_history),
+            pystray.MenuItem("📖 Dicionário (dictionary.json)", self.open_dictionary),
             pystray.MenuItem("⚙️ Configurações (config.json)", self.open_config),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("❌ Sair", self.exit_app)
@@ -791,9 +818,9 @@ class DeepgramDictationApp:
 
         initial_icon = create_tray_image("idle")
         self.tray_icon = pystray.Icon(
-            "DeepgramDictation",
+            "DeepgramFlow",
             initial_icon,
-            f"Deepgram Dictation ({plat.HOTKEY_LABEL}) - Pronto",
+            f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Pronto",
             menu
         )
         self.tray_icon.run_detached()
@@ -807,7 +834,7 @@ if __name__ == "__main__":
     try:
         tk_root = tk.Tk()
         tk_root.withdraw() # Janela raiz oculta
-        app = DeepgramDictationApp(tk_root)
+        app = DeepgramFlowApp(tk_root)
         app.run()
     except Exception as e:
         logger.critical(f"Crash geral: {e}", exc_info=True)

@@ -1,4 +1,4 @@
-# Voice Radar Deepgram
+# Voice Radar Deepgram (ditado: Deepgram Flow)
 
 Ditado por voz no Windows e no macOS (Deepgram) + um "radar" que descobre **quais atividades você mais repete**, para você saber o que automatizar primeiro.
 
@@ -64,6 +64,17 @@ Opcionais: `./install_launchagent.sh` inicia o ditado ao fazer login (`./uninsta
 - O texto aparece digitado ao vivo (`live_typing`), fica no clipboard e no histórico (`history.txt`, clique direito no ícone da bandeja).
 
 Principais opções do `config.json`: `hotkey`, `secondary_hotkey`, `model`, `language`, `live_typing`, `endpointing_ms`, `auto_paste`.
+
+## Dicionário e autocorreção (Deepgram Flow)
+
+Inspirado no dicionário do Wispr Flow. Arquivo `dictation/dictionary.json` (copie de `dictionary.example.json`; menu da bandeja → Dicionário):
+
+- `terms`: vão ao Deepgram como `keyterm` (nova-3), o que evita o erro antes de ele acontecer.
+- `corrections`: regras `errado → certo`, palavra inteira, sem diferenciar maiúsculas/acentos; frase mais longa vence.
+- Fuzzy fonético: palavras parecidas com um termo (ex.: "Geve" → "Jev") são trocadas sozinhas. Desligue com `"dictionary_fuzzy": false` no `config.json`.
+- Aprender falando: diga **"aprende Geve para Jev"** ou **"adiciona Kanban ao dicionário"**. O comando não é digitado; vira regra na hora.
+
+Teste: `cd dictation && python test_dictionary.py`.
 
 ## Radar
 

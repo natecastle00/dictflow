@@ -10,7 +10,7 @@ import time
 
 from pynput import keyboard as pk
 
-logger = logging.getLogger("DeepgramDictation")
+logger = logging.getLogger("DeepgramFlow")
 
 HOTKEY_LABEL = "Ctrl+Option"
 

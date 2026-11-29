@@ -1,6 +1,6 @@
 $WshShell = New-Object -ComObject WScript.Shell
 $StartupFolder = [System.Environment]::GetFolderPath('Startup')
-$ShortcutPath = Join-Path $StartupFolder "Deepgram Dictation.lnk"
+$ShortcutPath = Join-Path $StartupFolder "Deepgram Flow.lnk"
 $WorkingDir = $PSScriptRoot
 $TargetVBS = Join-Path $WorkingDir "start_silent.vbs"
 

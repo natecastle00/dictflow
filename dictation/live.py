@@ -8,7 +8,7 @@ import urllib.parse
 
 from websockets.sync.client import connect
 
-logger = logging.getLogger("DeepgramDictation")
+logger = logging.getLogger("DeepgramFlow")
 
 class LiveTranscriber:
     def __init__(self, api_key, cfg, on_interim, on_final, on_error):
@@ -36,7 +36,9 @@ class LiveTranscriber:
             "punctuate": str(self.cfg.get("punctuate", True)).lower(),
             "endpointing": int(self.cfg.get("endpointing_ms", 300)),
         }
-        url = "wss://api.deepgram.com/v1/listen?" + urllib.parse.urlencode(p)
+        kt = self.cfg.get("keyterms") or []
+        qs = urllib.parse.urlencode(p) + "".join("&keyterm=" + urllib.parse.quote(k) for k in kt)
+        url = "wss://api.deepgram.com/v1/listen?" + qs
         self.ws = connect(url, additional_headers={"Authorization": f"Token {self.api_key}"},
                           open_timeout=5, max_size=None)
         self.sender = threading.Thread(target=self._send_loop, daemon=True)

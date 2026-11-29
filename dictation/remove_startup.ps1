@@ -1,5 +1,5 @@
 $StartupFolder = [System.Environment]::GetFolderPath('Startup')
-$ShortcutPath = Join-Path $StartupFolder "Deepgram Dictation.lnk"
+$ShortcutPath = Join-Path $StartupFolder "Deepgram Flow.lnk"
 
 if (Test-Path $ShortcutPath) {
     Remove-Item $ShortcutPath -Force
