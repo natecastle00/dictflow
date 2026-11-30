@@ -6,6 +6,6 @@ if sys.platform == "win32":
 elif sys.platform == "darwin":
     from .mac import HOTKEY_LABEL, Hotkeys, Typer, foreground_info, open_file, paste, setup_env
 else:
-    raise RuntimeError("Voice Radar Deepgram suporta apenas Windows e macOS.")
+    raise RuntimeError("DictFlow suporta apenas Windows e macOS.")
 
 __all__ = ["HOTKEY_LABEL", "Hotkeys", "Typer", "foreground_info", "open_file", "paste", "setup_env"]

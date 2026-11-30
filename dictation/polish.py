@@ -5,7 +5,7 @@ import os
 import re
 import urllib.request
 
-logger = logging.getLogger("DeepgramFlow")
+logger = logging.getLogger("DictFlow")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 PROMPT = (

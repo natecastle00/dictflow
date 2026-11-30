@@ -1,4 +1,4 @@
-# Voice Radar Deepgram (ditado: Deepgram Flow)
+# DictFlow
 
 Ditado por voz no Windows e no macOS (Deepgram) + um "radar" que descobre **quais atividades você mais repete**, para você saber o que automatizar primeiro.
 
@@ -8,6 +8,10 @@ Ctrl+Win no Windows / Ctrl+Option no Mac (segura ou 2x)  →  Deepgram  →  tex
                                                 └──→ à noite o radar classifica em ATIVIDADES
                                                      e gera ranking diário/semanal
 ```
+
+## Como atualizar
+
+Instalou clonando o repositório (`git clone`)? Rode `dictation\update.bat` (Windows) ou `dictation/update.sh` (Mac) e reinicie o DictFlow. É o mesmo que `git pull` + `pip install -r requirements.txt`. Seus `.env`, `config.json` e `dictionary.json` não são tocados (estão no `.gitignore`). Quem baixou o ZIP precisa baixar de novo e copiar esses três arquivos. Acompanhe o que mudou nos commits da `main`.
 
 ## Componentes
 
@@ -65,7 +69,7 @@ Opcionais: `./install_launchagent.sh` inicia o ditado ao fazer login (`./uninsta
 
 Principais opções do `config.json`: `hotkey`, `secondary_hotkey`, `model`, `language`, `live_typing`, `endpointing_ms`, `auto_paste`.
 
-## Dicionário e autocorreção (Deepgram Flow)
+## Dicionário e autocorreção (DictFlow)
 
 Inspirado no dicionário do Wispr Flow. Arquivo `dictation/dictionary.json` (copie de `dictionary.example.json`; menu da bandeja → Dicionário):
 

@@ -8,7 +8,7 @@ import urllib.parse
 
 from websockets.sync.client import connect
 
-logger = logging.getLogger("DeepgramFlow")
+logger = logging.getLogger("DictFlow")
 
 class LiveTranscriber:
     def __init__(self, api_key, cfg, on_interim, on_final, on_error):

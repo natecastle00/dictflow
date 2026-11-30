@@ -7,7 +7,7 @@ import threading
 import time
 from ctypes import wintypes
 
-logger = logging.getLogger("DeepgramFlow")
+logger = logging.getLogger("DictFlow")
 
 HOTKEY_LABEL = "Ctrl+Win"
 

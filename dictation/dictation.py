@@ -46,7 +46,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=handlers
 )
-logger = logging.getLogger("DeepgramFlow")
+logger = logging.getLogger("DictFlow")
 
 def load_config():
     default_config = {
@@ -292,7 +292,7 @@ class HistoryWindow:
             return
 
         self.window = tk.Toplevel(self.root)
-        self.window.title("Histórico de Transcrições - Deepgram Flow")
+        self.window.title("Histórico de Transcrições - DictFlow")
         self.window.geometry("620x450")
         self.window.configure(bg="#18181b")
 
@@ -412,7 +412,7 @@ def create_tray_image(state="idle"):
     return image
 
 # Core Controller
-class DeepgramFlowApp:
+class DictFlowApp:
     def __init__(self, tk_root):
         self.root = tk_root
         self.hud = DictationHUD(self.root)
@@ -625,7 +625,7 @@ class DeepgramFlowApp:
                 threading.Thread(target=live.stop, args=(1.0,), daemon=True).start()
             play_sound("empty")
             self.root.after(0, self.hud.show_empty)
-            self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Pronto")
+            self.update_tray_state("idle", f"DictFlow ({plat.HOTKEY_LABEL}) - Pronto")
             return
 
         if live is not None:
@@ -653,7 +653,7 @@ class DeepgramFlowApp:
                 return
             play_sound("empty")
             self.root.after(0, self.hud.show_empty)
-            self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
+            self.update_tray_state("idle", f"DictFlow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
             return
         play_sound("success")
         save_to_history(text)
@@ -747,7 +747,7 @@ class DeepgramFlowApp:
             if not transcript:
                 play_sound("empty")
                 self.root.after(0, self.hud.show_empty)
-                self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
+                self.update_tray_state("idle", f"DictFlow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
                 return
 
             # Sucesso
@@ -776,7 +776,7 @@ class DeepgramFlowApp:
             self.root.after(0, lambda: self.hud.show_error(str(e)))
             self.update_tray_state("error", f"Erro: {e}")
             time.sleep(2)
-            self.update_tray_state("idle", f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Pronto")
+            self.update_tray_state("idle", f"DictFlow ({plat.HOTKEY_LABEL}) - Pronto")
 
     def open_history(self, icon=None, item=None):
         self.root.after(0, self.history_win.show)
@@ -796,7 +796,7 @@ class DeepgramFlowApp:
             logger.error(f"Erro ao abrir dicionário: {e}")
 
     def exit_app(self, icon=None, item=None):
-        logger.info("Encerrando Deepgram Flow...")
+        logger.info("Encerrando DictFlow...")
         if self.is_recording:
             self._stop_recording_internal()
         if self.hook:
@@ -807,7 +807,7 @@ class DeepgramFlowApp:
         os._exit(0)
 
     def run(self):
-        logger.info(f"Iniciando Deepgram Flow com HUD e {plat.HOTKEY_LABEL}...")
+        logger.info(f"Iniciando DictFlow com HUD e {plat.HOTKEY_LABEL}...")
         
         # Inicia Gancho de Baixo Nível
         self.hook = plat.Hotkeys(
@@ -830,9 +830,9 @@ class DeepgramFlowApp:
 
         initial_icon = create_tray_image("idle")
         self.tray_icon = pystray.Icon(
-            "DeepgramFlow",
+            "DictFlow",
             initial_icon,
-            f"Deepgram Flow ({plat.HOTKEY_LABEL}) - Pronto",
+            f"DictFlow ({plat.HOTKEY_LABEL}) - Pronto",
             menu
         )
         self.tray_icon.run_detached()
@@ -846,7 +846,7 @@ if __name__ == "__main__":
     try:
         tk_root = tk.Tk()
         tk_root.withdraw() # Janela raiz oculta
-        app = DeepgramFlowApp(tk_root)
+        app = DictFlowApp(tk_root)
         app.run()
     except Exception as e:
         logger.critical(f"Crash geral: {e}", exc_info=True)

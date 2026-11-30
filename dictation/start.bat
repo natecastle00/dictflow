@@ -1,6 +1,6 @@
 @echo off
-title Deepgram Flow
+title DictFlow
 cd /d "%~dp0"
-echo Iniciando Deepgram Flow (Console)...
+echo Iniciando DictFlow (Console)...
 python dictation.py
 pause

@@ -1,4 +1,4 @@
-"""Dicionário pessoal do Deepgram Flow: termos, correções e autoaprendizado."""
+"""Dicionário pessoal do DictFlow: termos, correções e autoaprendizado."""
 import difflib
 import json
 import os

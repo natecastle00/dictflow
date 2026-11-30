@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   notify:
-    if: github.repository == 'natecastle00/voice-radar-deepgram'
+    if: github.repository == 'natecastle00/dictflow'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
