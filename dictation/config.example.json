@@ -20,5 +20,6 @@
   "polish": true,
   "polish_model": "gemini-flash-lite-latest",
   "polish_timeout_sec": 5,
-  "polish_min_words": 8
+  "polish_min_words": 8,
+  "auto_update": true
 }

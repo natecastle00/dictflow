@@ -8,3 +8,5 @@ __pycache__/
 .voice-radar/
 radar.db
 dictation/dictionary.json
+.version
+.update-backup/

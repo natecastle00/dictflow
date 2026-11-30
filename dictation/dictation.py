@@ -23,6 +23,7 @@ import tkinter as tk
 from live import LiveTranscriber
 from dictionary import Dictionary
 from polish import polish, enabled as polish_enabled
+import updater
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar"))
 try:
     import radar
@@ -795,6 +796,42 @@ class DictFlowApp:
         except Exception as e:
             logger.error(f"Erro ao abrir dicionário: {e}")
 
+    def _update_msg(self, msg):
+        self.root.after(0, lambda: self.hud.show_result(msg, "⬆️ ATUALIZAÇÃO"))
+
+    def _update_worker(self, manual=False):
+        try:
+            _, remote, has = updater.check()
+            if not has:
+                if manual:
+                    self._update_msg("Você já está na versão mais recente.")
+                return
+            if not manual and not config.get("auto_update", True):
+                self.update_tray_state("idle", "DictFlow: atualização disponível (menu da bandeja)")
+                return
+            while self.is_recording:  # nunca atualiza no meio de um ditado
+                time.sleep(5)
+            self._update_msg("Atualizando o DictFlow...")
+            updater.apply(remote)
+            if updater.local_version() != remote and updater.IS_GIT:
+                logger.warning("Atualização aplicada, mas a versão local difere da remota; sem reiniciar.")
+                return
+            self._update_msg("Atualizado! Reiniciando...")
+            logger.info(f"Atualizado para {remote[:7]}. Reiniciando.")
+            time.sleep(2)
+            updater.restart()
+            self.exit_app()
+        except Exception as e:
+            logger.error(f"Falha ao atualizar: {e}")
+            if manual:
+                self._update_msg(f"Falha ao atualizar: {e}"[:120])
+
+    def _auto_update_loop(self):
+        time.sleep(30)
+        while True:
+            self._update_worker()
+            time.sleep(6 * 3600)
+
     def exit_app(self, icon=None, item=None):
         logger.info("Encerrando DictFlow...")
         if self.is_recording:
@@ -817,11 +854,13 @@ class DictFlowApp:
             secondary=config.get("secondary_hotkey", "f8")
         )
         self.hook.start()
+        threading.Thread(target=self._auto_update_loop, daemon=True).start()
 
         # Configura Bandeja do Sistema (Ícones Ocultos)
         menu = pystray.Menu(
             pystray.MenuItem(f"🎙️ Alternar Gravação ({plat.HOTKEY_LABEL})", lambda icon, item: self.toggle_recording()),
             pystray.MenuItem("📋 Ver Histórico de Transcrições", self.open_history),
+            pystray.MenuItem("⬆️ Atualizar DictFlow", lambda icon, item: threading.Thread(target=self._update_worker, args=(True,), daemon=True).start()),
             pystray.MenuItem("📖 Dicionário (dictionary.json)", self.open_dictionary),
             pystray.MenuItem("⚙️ Configurações (config.json)", self.open_config),
             pystray.Menu.SEPARATOR,

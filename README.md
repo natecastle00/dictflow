@@ -11,7 +11,13 @@ Ctrl+Win no Windows / Ctrl+Option no Mac (segura ou 2x)  →  Deepgram  →  tex
 
 ## Como atualizar
 
-Instalou clonando o repositório (`git clone`)? Rode `dictation\update.bat` (Windows) ou `dictation/update.sh` (Mac) e reinicie o DictFlow. É o mesmo que `git pull` + `pip install -r requirements.txt`. Seus `.env`, `config.json` e `dictionary.json` não são tocados (estão no `.gitignore`). Quem baixou o ZIP precisa baixar de novo e copiar esses três arquivos. Acompanhe o que mudou nos commits da `main`.
+**Automático (padrão).** O DictFlow confere o GitHub 30s depois de abrir e a cada 6h. Se houver versão nova, baixa, valida o código, faz backup em `.update-backup/` e reinicia sozinho, só quando você não está ditando. Funciona com `git clone` e com ZIP (não precisa de git). Seus `.env`, `config.json` e `dictionary.json` nunca são sobrescritos.
+
+**Manual.** Menu da bandeja, **⬆️ Atualizar DictFlow**. O aviso aparece na tela e o app reinicia.
+
+Para só ser avisado (sem atualizar sozinho), ponha `"auto_update": false` no `config.json`. Plano B: `dictation\update.bat` (Windows) ou `dictation/update.sh` (Mac).
+
+Para voltar uma versão, copie o conteúdo de `.update-backup/` por cima dos arquivos.
 
 ## Componentes
 
