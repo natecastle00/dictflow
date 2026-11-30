@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw
 import tkinter as tk
 from live import LiveTranscriber
 from dictionary import Dictionary
+from polish import polish, enabled as polish_enabled
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar"))
 try:
     import radar
@@ -461,7 +462,8 @@ class DeepgramFlowApp:
         text = dictionary.apply(text)
         prefix = " " if self.live_typed else ""
         self.live_typed.append(text)
-        self.typer.type_text(prefix + text)
+        if not polish_enabled(config):
+            self.typer.type_text(prefix + text)
         typed = " ".join(self.live_typed)
         self.root.after(0, lambda: self.hud.show_live(typed, ""))
 
@@ -636,6 +638,14 @@ class DeepgramFlowApp:
         live.stop()
         text = " ".join(self.live_typed).strip()
         logger.info(f"Transcrição ao vivo: '{text}'")
+        if text and polish_enabled(config):
+            text = polish(text, dictionary.keyterms(), config)
+            try:
+                pyperclip.copy(text)
+                time.sleep(0.08)
+                plat.paste()
+            except Exception as e:
+                logger.error(f"Erro ao colar texto polido: {e}")
         if not text:
             if self.live_error:
                 logger.info("Streaming sem texto após erro; reprocessando em lote.")
@@ -730,6 +740,8 @@ class DeepgramFlowApp:
                 self.update_tray_state("idle", msg)
                 return
             transcript = dictionary.apply(transcript)
+            if polish_enabled(config):
+                transcript = polish(transcript, dictionary.keyterms(), config)
             logger.info(f"Transcrição ({elapsed:.2f}s): '{transcript}'")
 
             if not transcript:

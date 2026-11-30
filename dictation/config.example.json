@@ -16,5 +16,9 @@
   "hud_duration_sec": 4.5,
   "env_file_path": "",
   "live_typing": true,
-  "endpointing_ms": 300
+  "endpointing_ms": 500,
+  "polish": true,
+  "polish_model": "gemini-flash-lite-latest",
+  "polish_timeout_sec": 5,
+  "polish_min_words": 8
 }

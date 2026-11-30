@@ -74,6 +74,16 @@ Inspirado no dicionário do Wispr Flow. Arquivo `dictation/dictionary.json` (cop
 - Fuzzy fonético: palavras parecidas com um termo (ex.: "Geve" → "Jev") são trocadas sozinhas. Desligue com `"dictionary_fuzzy": false` no `config.json`.
 - Aprender falando: diga **"aprende Geve para Jev"** ou **"adiciona Kanban ao dicionário"**. O comando não é digitado; vira regra na hora.
 
+### Formatação automática (pontuação e listas)
+
+Com `GEMINI_API_KEY` no `.env`, o texto final passa por um modelo Gemini antes de ser colado: vírgulas, ponto, interrogação, reticências, parágrafos e listas ("primeiro..., segundo..." vira `- item`). Detalhes:
+
+- **Sem a chave**, nada muda: o ditado usa o texto cru do Deepgram e digita ao vivo.
+- Com a formatação ligada, o texto é colado inteiro ao soltar o atalho (lista precisa da fala completa).
+- Falhou, passou de 5s ou o modelo alterou demais o texto? Usa o texto cru.
+- A pontuação vem do contexto do texto, não do tom de voz. Opções no `config.json`: `polish`, `polish_model`, `polish_timeout_sec`, `polish_min_words`.
+- O texto das falas vai para a API do Google. Desligue com `"polish": false`.
+
 Teste: `cd dictation && python test_dictionary.py`.
 
 ## Radar

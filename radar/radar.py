@@ -23,6 +23,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+_NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: sem janela de console no ssh/scp
 import sys
 from pathlib import Path
 
@@ -160,9 +161,9 @@ def sync():
     base = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
     try:
         subprocess.run(["ssh", *base, VPS_ALIAS, f"mkdir -p {VPS_HOME}/events/{HOST}"],
-                       check=True, capture_output=True, timeout=30)
+                       check=True, capture_output=True, timeout=30, creationflags=_NOWIN)
         subprocess.run(["scp", "-q", *base, *[str(p) for p in recent], f"{VPS_ALIAS}:{VPS_HOME}/events/{HOST}/"],
-                       check=True, capture_output=True, timeout=60)
+                       check=True, capture_output=True, timeout=60, creationflags=_NOWIN)
         return len(recent)
     except Exception as e:
         print(f"sync falhou: {e}", file=sys.stderr)
@@ -178,7 +179,7 @@ def call_llm(prompt):
            "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config",
            "--system-prompt", SYSTEM_PROMPT]
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                       timeout=420, cwd=str(WORK))
+                       timeout=420, cwd=str(WORK), creationflags=_NOWIN)
     if r.returncode != 0:
         raise RuntimeError(f"claude -p falhou ({r.returncode}): {r.stderr[:300]}")
     return r.stdout
