@@ -101,7 +101,8 @@ Formato novo (o antigo `{"errado": "Certo"}` continua valendo e fica como está 
 
 - `except_before` / `except_after`: a palavra imediatamente antes/depois da variação que impede a troca ("New York" e "a new feature" ficam como estão). Vírgula não separa; ponto final, `?`, `!`, `;` e `:` separam.
 - Na dúvida entre verbo e adjetivo, não troca: com "Triste" → "Trinity", "estou muito triste" e "manda pra Triste" ficam intactos; "fala com a Triste" vira "Trinity".
-- Para cadastrar Neo e Trinity no seu dicionário: `cd dictation && python migrate_seed.py` (idempotente, só acrescenta, cria `dictionary.json.bak`).
+- Para cadastrar Neo e Trinity no seu dicionário: `cd dictation && python migrate_seed.py` (idempotente, só acrescenta, cria `dictionary.json.bak`). Prefira rodar com o app fechado; se estiver aberto, o dicionário percebe a mudança no arquivo e a incorpora na próxima fala ou edição (nada que você aprendeu por voz se perde).
+- Limitações conhecidas: exceções comparam só a palavra vizinha imediata; entradas com exceções não entram na correção aproximada; aprender por voz numa entrada desativada é recusado (reative na tela).
 
 ### Corrigir última fala (F9)
 

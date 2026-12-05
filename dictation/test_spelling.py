@@ -1,3 +1,4 @@
+import codecs
 """Testes do auto spelling: seed, suggest, ignored_suggestions, Tk (smoke), compilação. Sem rede."""
 import glob, json, os, py_compile, shutil, sys, tempfile
 from dictionary import Dictionary, suggest, is_common
@@ -74,15 +75,96 @@ assert json.load(open(sp, encoding="utf-8"))["corrections"]["Neo"] == {"variants
 np_ = os.path.join(tmp, "novo.json")
 assert migrate_seed.migrate(np_) == ["Neo", "Trinity"] and not os.path.exists(np_ + ".bak")
 
-# --- atalho F9 (Windows): nome -> tecla virtual, e Hotkeys aceita on_correct sem quebrar a assinatura antiga
+# --- atalho F9 (Windows): só F1-F24; vazio/off/inválido desliga
 if sys.platform == "win32":
     from platform_support import win
-    assert win.vk_from_name("f9") == 0x78 and win.vk_from_name("F8") == 0x77 and win.vk_from_name("a") == 0x41
-    assert win.vk_from_name("ctrl", 0x78) == 0x78 and win.vk_from_name("") is None
+    assert win.vk_from_name("f9") == 0x78 and win.vk_from_name("F8") == 0x77 and win.vk_from_name("F24") == 0x87
+    assert win.vk_from_name("a") is None and win.vk_from_name("ctrl") is None and win.vk_from_name("f25") is None
+    assert win.vk_from_name("") is None and win.vk_from_name("off") is None and win.vk_from_name(None) is None
     h = win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, secondary="f8")                 # assinatura antiga
     assert h.on_correct is None and h.correct_vk == 0x78
-    h = win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, on_correct=lambda: 0, correct_hotkey="f10")
-    assert h.correct_vk == 0x79
+    assert win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, on_correct=lambda: 0, correct_hotkey="f10").correct_vk == 0x79
+    assert win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, on_correct=lambda: 0, correct_hotkey="x").correct_vk is None
+    assert win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, on_correct=lambda: 0, correct_hotkey="off").correct_vk is None
+
+# --- sugestão A: contexto em inglês e verbos em pt
+assert A("What's new?") == "What's new?"
+assert A("what’s new") == "what’s new"          # apóstrofo curvo
+assert A("this is new") == "this is new"
+assert A("it's new.") == "it's new."
+assert A("achei triste") == "achei triste"
+assert A("ele achou triste") == "ele achou triste"
+
+# --- sugestão B: arquivo com BOM
+bp = os.path.join(tmp, "bom.json")
+open(bp, "wb").write(codecs.BOM_UTF8 + json.dumps({"terms": ["Jev"], "corrections": {"Geve": "Jev"}}).encode("utf-8"))
+assert Dictionary(bp).apply("o Geve") == "o Jev"
+
+# --- sugestão C: entrada desativada não ganha variação sozinha
+cp = os.path.join(tmp, "dis.json")
+json.dump({"corrections": {"Zed": {"variants": ["Zede"], "enabled": False}}}, open(cp, "w", encoding="utf-8"))
+dc = Dictionary(cp)
+assert dc.add_correction("Zedi", "Zed") is False
+assert dc.add_variant("Zed", "Zedu") is None
+assert "desativada" in dc.command("aprende Zedi para Zed")
+assert [r["variants"] for r in dc.get_rows()] == [["Zede"]] and dc.apply("Zedi") == "Zedi"
+
+# --- REGRESSÃO 1: tela não apaga o que a voz aprendeu depois do retrato
+import tkinter as tk
+try:
+    root = tk.Tk(); root.withdraw()
+except Exception as e:
+    root = None
+    print("regressão 1 (Tk) pulada:", e)
+if root is not None:
+    import spelling_ui
+    rp = os.path.join(tmp, "reg1.json")
+    json.dump({"terms": [], "corrections": {"Geve": "Jev", "Velho": {"variants": ["Belho"]},
+                                            "Apagar": {"variants": ["Apaga"]}}}, open(rp, "w", encoding="utf-8"))
+    live = Dictionary(rp)
+    sw = spelling_ui.SpellingWindow(root, live)
+    sw.show(visible=False)                                   # retrato tirado aqui
+    assert live.command("aprende Fulano para Beltrano").startswith("Aprendido")   # voz, com a tela aberta
+    # usuário edita uma, apaga outra e adiciona uma nova na tela
+    ed = next(r for r in sw.rows if r["right"] == "Velho"); ed["variants"] = ["Belho", "Belio"]
+    sw.rows = [r for r in sw.rows if r["right"] != "Apagar"]
+    sw.rows.append({"right": "Novo", "variants": ["Nuovo"], "except_before": [], "except_after": [],
+                    "enabled": True, "legacy": False, "extra": {}})
+    sw.save()
+    final = Dictionary(rp)
+    assert final.apply("Fulano") == "Beltrano", "voz perdida pela tela"          # sobreviveu
+    assert final.apply("Belio") == "Velho" and final.apply("Nuovo") == "Novo"    # edição e adição aplicadas
+    assert final.apply("Apaga") == "Apaga" and final.apply("Geve") == "Jev"      # remoção aplicada, resto intacto
+    assert live.apply("Fulano") == "Beltrano"
+    # variação aprendida por voz na MESMA entrada que a tela edita também sobrevive
+    sw.window.destroy(); sw.show(visible=False)
+    live.add_variant("Velho", "Velo")
+    row = next(r for r in sw.rows if r["right"] == "Velho"); row["except_after"] = ["x"]
+    sw.save()
+    assert Dictionary(rp).apply("Velo") == "Velho"
+    sw.window.destroy(); root.destroy()
+
+# --- REGRESSÃO 2: edição externa (migrate_seed com o app aberto) sobrevive ao próximo save
+xp = os.path.join(tmp, "reg2.json")
+json.dump({"terms": ["Jev"], "corrections": {"Geve": "Jev"}}, open(xp, "w", encoding="utf-8"))
+app = Dictionary(xp)                                          # app aberto, dicionário em memória
+migrate_seed.migrate(xp)                                      # seed rodado por fora
+st = os.stat(xp); os.utime(xp, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+assert app.apply("o new e New York") == "o Neo e New York"    # app já enxerga o seed sem reiniciar
+app.add_correction("Fulano", "Beltrano")                      # próximo save do app
+out = json.load(open(xp, encoding="utf-8"))["corrections"]
+assert "Neo" in out and "Trinity" in out and out["Fulano"] == "Beltrano" and out["Geve"] == "Jev", out
+# save() direto (sem mutação passando por _refresh) também une o que veio de fora
+json.dump({"corrections": {"Geve": "Jev", "Externo": "Ext"}}, open(xp, "w", encoding="utf-8"))
+st = os.stat(xp); os.utime(xp, ns=(st.st_atime_ns, st.st_mtime_ns + 9_000_000_000))
+app.save()
+out = json.load(open(xp, encoding="utf-8"))["corrections"]
+assert out["Externo"] == "Ext" and out["Fulano"] == "Beltrano", out
+# edição externa + add_term / ignore_suggestion
+json.dump({"terms": ["Novo"], "corrections": {}}, open(xp, "w", encoding="utf-8"))
+st = os.stat(xp); os.utime(xp, ns=(st.st_atime_ns, st.st_mtime_ns + 12_000_000_000))
+app.add_term("Outro")
+assert json.load(open(xp, encoding="utf-8"))["terms"] == ["Novo", "Outro"]
 
 # --- compila todos os .py
 for f in glob.glob(os.path.join(HERE, "**", "*.py"), recursive=True) + glob.glob(os.path.join(HERE, "..", "radar", "*.py")):
