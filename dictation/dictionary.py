@@ -35,7 +35,7 @@ more less very much many some any all every one two just also then than so as up
 """.split())
 
 _PLURAL_SUFFIXES = ("s", "es")
-_GAP_CHARS = set(" -'" + chr(0x2019) + chr(9) + chr(13) + chr(10))  # separadores que não quebram o contexto
+_BREAK_CHARS = set(".!?;:" + chr(0x2026) + chr(10))  # fim de frase: quebra o contexto das exceções
 
 
 def _fold(s):
@@ -326,8 +326,8 @@ class Dictionary:
         # 1) regras explícitas, frase mais longa primeiro, palavra inteira, sem acento/caixa
         toks = [(m.start(), m.end(), _fold(m.group(0))) for m in _TOKEN.finditer(text)]
 
-        def gap_ok(i, j):  # só espaço/hífen entre vizinhas (pontuação quebra o contexto)
-            return not (set(text[toks[i][1]:toks[j][0]]) - _GAP_CHARS)
+        def gap_ok(i, j):  # vizinhas na mesma frase (vírgula não separa; ponto, ?, !, ; e : sim)
+            return not (set(text[toks[i][1]:toks[j][0]]) & _BREAK_CHARS)
 
         out, last, i = [], 0, 0
         while i < len(toks):
