@@ -14,6 +14,14 @@ HOTKEY_LABEL = "Ctrl+Win"
 
 def setup_env():
     """Garante System32 e a pasta do Python no PATH e nas DLLs."""
+    # DPI: sem isso o Windows desenha o HUD em tela virtual (ex.: 1280x720 num monitor 1920x1080 a 150%) e estica a janela: borrada e fora de posicao.
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
     sys_dir = os.environ.get("SystemRoot", r"C:\Windows") + r"\System32"
     py_dir = os.path.dirname(sys.executable)
     if "PATH" in os.environ:
