@@ -411,28 +411,41 @@ if WIN:
                 root.update()
                 time.sleep(0.03)
 
-        focus(edits["plain"])
-        res = read_while_pumping()
-        assert res and res["ok"] and res["pid"] == os.getpid() and res["pw"] is False, res
-        assert res["how"] in ("text", "value") and res["text"] == SAMPLE, ascii(res)     # acentos e UTF-16 saem íntegros
-        t0 = time.time()
-        res = read_while_pumping()
-        assert res["text"] == SAMPLE and time.time() - t0 < 1.0                 # aquecido: rápido
+        class FocusStolen(Exception):
+            pass
 
-        focus(edits["pw"])
-        res = read_while_pumping()
-        assert res and res["ok"] and res["pw"] is True and res["text"] is None, res  # senha: texto nem sai do worker
+        def read_own(setup):
+            """Foca o controle e lê; se outro app (o usuário digitando) roubou o foco, tenta de novo e, por fim, pula."""
+            for _ in range(4):
+                setup()
+                res = read_while_pumping()
+                if res and res.get("pid") == os.getpid():
+                    return res
+            raise FocusStolen()
 
-        focus(widget=tk_entry)
-        res = read_while_pumping()
-        # Tk desenha o Entry sozinho (classe TkChild): o UIA não expõe texto nem senha. Documentado no README.
-        tk_text = res and res.get("text")
-        print("Tk Entry via UIA: how=%s text=%s (esperado: sem leitura)" % (res and res.get("how"), "lido" if tk_text else "None"))
-        assert not tk_text
+        try:
+            res = read_own(lambda: focus(edits["plain"]))
+            assert res["ok"] and res["pw"] is False, res
+            assert res["how"] in ("text", "value") and res["text"] == SAMPLE, ascii(res)     # acentos e UTF-16 íntegros
+            t0 = time.time()
+            res = read_while_pumping()
+            assert res["text"] == SAMPLE and time.time() - t0 < 1.0                 # aquecido: rápido
+
+            res = read_own(lambda: focus(edits["pw"]))
+            assert res["ok"] and res["pw"] is True and res["text"] is None, res  # senha: texto nem sai do worker
+
+            res = read_own(lambda: focus(widget=tk_entry))
+            # Tk desenha o Entry sozinho (classe TkChild): o UIA não expõe texto nem senha. Documentado no README.
+            tk_text = res and res.get("text")
+            print("Tk Entry via UIA: how=%s text=%s (esperado: sem leitura)" % (res and res.get("how"), "lido" if tk_text else "None"))
+            assert not tk_text
+            ok_msg = "worker UIA real: ok (EDIT nativo lido, senha pw=True, Tk não legível)"
+        except FocusStolen:
+            ok_msg = "SKIP worker UIA real: o foco foi para outro app durante o teste"
 
         reader.close()
         assert reader._proc is None
         root.destroy()
-        print("worker UIA real: ok (EDIT nativo lido, senha pw=True, Tk não legível)")
+        print(ok_msg)
 
 print("test_autolearn: ok")

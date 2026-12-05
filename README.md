@@ -108,6 +108,12 @@ Formato novo (o antigo `{"errado": "Certo"}` continua valendo e fica como está 
 
 Atalho **Ctrl+Shift+F9** (config `correct_hotkey`, formato `[ctrl+][shift+][alt+]tecla`, ex.: `ctrl+shift+f9`, `ctrl+alt+k`; `"off"` desliga; Win e F8 são recusados; no macOS só pelo menu **✏️ Corrigir última fala**) abre o último texto ditado para edição. **Enter** confirma, **Esc** cancela. O DictFlow compara palavra a palavra e, para cada troca de até 3 palavras (ignorando maiúscula, acento, pontuação e plural simples), pergunta: **Salvar** (vira variação da palavra corrigida; se for palavra comum, abre a edição de exceções), **Não** ou **Nunca sugerir** (grava em `ignored_suggestions`). Nada é salvo sem clique.
 
+### Tela Auto spelling e avisos
+
+Menu da bandeja → **Auto spelling**. Paleta creme, branco e preto. Na tela: interruptor **Aprender sozinho** (grava `auto_learn` e vale na hora), atalho de correção com **Mudar** (aperte a combinação; o DictFlow valida e avisa se outro programa já usa) e **Padrão**, tabela de trocas com busca, **Nova troca / Editar / Excluir**, e **Testar** com Antes/Depois. Só as chaves alteradas são gravadas no `config.json`.
+
+Quando aprende, o DictFlow mostra um aviso no canto inferior direito, sem tirar o foco do que você digita: **Desfazer** ou **Nunca** (8 s). Palavra comum pede **Sim/Não** (12 s; sem resposta, não aprende). O item **Desfazer último aprendizado** da bandeja continua como reserva.
+
 ### Aprendizado automático
 
 Depois de colar um ditado, o DictFlow observa o campo em foco (Windows UI Automation) por alguns segundos. Se você corrigir uma palavra à mão, ele aprende a troca sozinho e mostra um aviso; o item **Desfazer último aprendizado** no menu da bandeja reverte. Palavras comuns continuam pedindo confirmação. Enter encerra a observação.

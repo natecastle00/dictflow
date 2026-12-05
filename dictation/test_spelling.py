@@ -189,7 +189,128 @@ else:
     assert sw.after_var.get().startswith("o Neo") and "1 troca" in sw.after_var.get(), sw.after_var.get()
     sw.save()
     assert Dictionary(os.path.join(tmp, "ui.json")).apply("o new") == "o Neo"
+    # busca da tabela: filtra sem mudar os índices das linhas
+    sw.rows = [{"right": "Neo", "variants": ["New"], "except_before": ["a"], "except_after": [], "enabled": True, "legacy": False, "extra": {}},
+               {"right": "Jev", "variants": ["Geve", "Jeve"], "except_before": [], "except_after": [], "enabled": False, "legacy": False, "extra": {}}]
+    sw.refresh()
+    assert sw.visible_indices() == [0, 1] and sw.visible_indices("geve") == [1] and sw.visible_indices("ANTES: a") == [0]
+    assert sw.visible_indices("zzz") == []
+    sw.search_var.set("jeve")
+    assert sw.tree.get_children() == ("1",) and sw.tree.selection() == ()
+    sw.tree.selection_set("1")
+    assert sw.selected() == 1                               # iid continua sendo o índice real da linha
+    sw.search_var.set("zzz")
+    assert sw.tree.get_children() == () and "Nada encontrado" in sw.empty.cget("text")
+    sw.search_var.set("")
+    sw.rows = []
+    sw.refresh()
+    assert "Nenhuma troca ainda" in sw.empty.cget("text")
+    # resultado do teste: Antes/Depois com as palavras trocadas em negrito
+    sw.rows = [{"right": "Neo", "variants": ["New"], "except_before": [], "except_after": [], "enabled": True, "legacy": False, "extra": {}}]
+    sw.refresh()
+    sw.test_var.set("vamos falar com o new")
+    shown = sw.result.get("1.0", "end")
+    assert "Antes:" in shown and "Depois:" in shown and "Trocou: new → Neo" in shown, shown
+    assert sw.result.get(*sw.result.tag_ranges("hit")[:2]) == "new"
+    # formulário: aviso de palavra comum aparece e some
+    got = []
+    ef = spelling_ui.EntryForm(root, {}, got.append, visible=False)
+    ef.vars["right"].set("Trinity"); ef.vars["variants"].set("triste")
+    assert ef.warn.winfo_manager() == "pack" and "‘triste’ é uma palavra comum" in ef.warn.label.cget("text")
+    ef.vars["before"].set("muito")
+    assert ef.warn.winfo_manager() == ""
+    ef.ok()
+    assert got and got[0]["right"] == "Trinity" and got[0]["except_before"] == ["muito"]
+    # captura de atalho: parser do Tk + validação
+    hk = spelling_ui.hotkey_from_event
+    assert hk("F9", 0x4 | 0x1) == "ctrl+shift+f9" and hk("f12", 0) == "f12" and hk("k", 0x4) == "ctrl+k"
+    assert hk("k", 0x4 | 0x20000) == "ctrl+alt+k" and hk("Scroll_Lock", 0) == "scrolllock" and hk("Pause", 0x1) == "shift+pause"
+    assert hk("Control_L", 0x4) is None and hk("Shift_L", 1) is None and hk("space", 0) is None and hk("F25", 0) is None
+    assert spelling_ui.hotkey_label("ctrl+shift+f9") == "Ctrl+Shift+F9" and spelling_ui.hotkey_label("alt+k") == "Alt+K"
+    assert spelling_ui.hotkey_label("") == "Desligado"
+    if sys.platform == "win32":
+        from platform_support import win as _w
+        assert _w.parse_hotkey(hk("F9", 0x5)) == (frozenset({"ctrl", "shift"}), 0x78)
+        assert _w.parse_hotkey(hk("F8", 0)) is None                      # F8 é da gravação: parser recusa
+        assert _w.parse_hotkey(hk("k", 0)) is None                       # letra solta digitaria o texto
+
+    class FakeSettings:
+        supports_hotkey = True
+        def __init__(self, path):
+            self.path, self.auto, self.hot, self.busy, self.log = path, True, "ctrl+shift+f9", {"ctrl+f10"}, []
+        def get_auto_learn(self): return self.auto
+        def set_auto_learn(self, v):
+            spelling_ui.write_config_keys(self.path, {"auto_learn": v}); self.auto = v
+        def get_hotkey(self): return self.hot
+        def check_hotkey(self, t): return "busy" if t in self.busy else "ok"
+        def set_hotkey(self, t):
+            spelling_ui.write_config_keys(self.path, {"correct_hotkey": t}); self.hot = t; return True
+        def suspend_hotkey(self): self.log.append("off")
+        def resume_hotkey(self): self.log.append("on")
+
+    # config.json: grava só a chave pedida e mantém o resto; arquivo ilegível não é sobrescrito
+    cfgp = os.path.join(tmp, "config.json")
+    json.dump({"language": "pt-BR", "sound_volume": 0.5, "autolearn_exclude_apps": ["x"]}, open(cfgp, "w", encoding="utf-8"))
+    spelling_ui.write_config_keys(cfgp, {"auto_learn": False})
+    assert json.load(open(cfgp, encoding="utf-8")) == {"language": "pt-BR", "sound_volume": 0.5, "autolearn_exclude_apps": ["x"], "auto_learn": False}
+    assert not os.path.exists(cfgp + ".tmp")
+    bad = os.path.join(tmp, "bad.json"); open(bad, "w").write("{quebrado")
+    try:
+        spelling_ui.write_config_keys(bad, {"a": 1}); raise SystemExit("devia recusar")
+    except ValueError:
+        pass
+    assert open(bad).read() == "{quebrado"
+    # tela com configurações: interruptor grava auto_learn; atalho ao vivo
+    fs = FakeSettings(cfgp)
+    sw2 = spelling_ui.SpellingWindow(root, Dictionary(os.path.join(tmp, "ui2.json")), settings=fs)
+    sw2.show(visible=False)
+    assert sw2.learn_var.get() is True                          # lê o valor das configurações
+    sw2.learn_var.set(False); sw2.toggle_learn()
+    c = json.load(open(cfgp, encoding="utf-8"))
+    assert c["auto_learn"] is False and c["language"] == "pt-BR" and c["sound_volume"] == 0.5
+    assert sw2.hotkey_chip.cget("text") == "Ctrl+Shift+F9"
+    dlg = spelling_ui.HotkeyDialog(sw2.window, fs, on_done=sw2.refresh_hotkey, visible=False)
+    assert fs.log == ["off"]                                      # gancho solto durante a captura
+    class Ev:  # evento falso do Tk
+        def __init__(self, k, st): self.keysym, self.state = k, st
+    dlg.on_key(Ev("Control_L", 4)); assert dlg.candidate is None
+    dlg.on_key(Ev("F10", 4))
+    assert dlg.candidate is None and "usado por outro programa" in dlg.msg.cget("text")
+    dlg.on_key(Ev("F11", 4 | 1)); assert dlg.candidate == "ctrl+shift+f11" and str(dlg.use.cget("state")) == "normal"
+    dlg.accept()
+    assert fs.hot == "ctrl+shift+f11" and json.load(open(cfgp, encoding="utf-8"))["correct_hotkey"] == "ctrl+shift+f11"
+    assert sw2.hotkey_chip.cget("text") == "Ctrl+Shift+F11" and not dlg.window.winfo_exists()
+    sw2.reset_hotkey()
+    assert fs.hot == "ctrl+shift+f9" and sw2.hotkey_chip.cget("text") == "Ctrl+Shift+F9"
+    sw2.window.destroy()
     sw.window.destroy()
+
+    # aviso flutuante: nunca rouba foco
+    import toast_ui
+    tt = toast_ui.Toast(root)
+    clicks = []
+    if sys.platform == "win32":
+        import ctypes
+        assert tt.exstyle & toast_ui.WS_EX_NOACTIVATE and tt.exstyle & toast_ui.WS_EX_TOOLWINDOW, hex(tt.exstyle)
+        fg = ctypes.windll.user32.GetForegroundWindow
+    tt.show_learned("triste", "Trinity", on_undo=lambda: clicks.append("undo"), on_never=lambda: clicks.append("never"))
+    root.update()
+    assert tt.visible() and tt.title.cget("text") == "Aprendi: triste → Trinity"
+    assert tt.sub.cget("text") == "Vale a partir do próximo ditado."
+    assert [b.cget("text") for b in tt.buttons.winfo_children()] == ["Desfazer", "Nunca"]
+    assert tt.sub.winfo_reqwidth() + tt.buttons.winfo_reqwidth() <= toast_ui.WIDTH - 28   # cabe nos 340 px
+    if sys.platform == "win32":
+        assert ctypes.windll.user32.IsWindowVisible(tt._hwnd()) and fg() != tt._hwnd()
+    tt.buttons.winfo_children()[0].event_generate("<Button-1>")
+    root.update()
+    assert clicks == ["undo"] and not tt.visible()
+    tt.show_confirm("new", "Neo", on_yes=lambda: clicks.append("yes"), on_no=lambda: clicks.append("no"))
+    assert tt.title.cget("text").startswith("Posso aprender?") and [b.cget("text") for b in tt.buttons.winfo_children()] == ["Sim", "Não"]
+    assert tt.sub.winfo_reqwidth() + tt.buttons.winfo_reqwidth() <= toast_ui.WIDTH - 28 and tt.title.winfo_reqwidth() <= toast_ui.WIDTH - 28
+    tt.show_learned("a", "b")                                     # aviso novo substitui o anterior (sem 'no' de timeout)
+    assert tt.title.cget("text") == "Aprendi: a → b" and clicks == ["undo"]
+    tt.hide(); assert not tt.visible()
+    tt.window.destroy()
     cw = spelling_ui.CorrectionWindow(root, dt, lambda: "o triste falou")
     cw.show(visible=False)
     cw.text.delete("1.0", "end"); cw.text.insert("1.0", "o Trinity falou")
