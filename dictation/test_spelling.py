@@ -109,13 +109,57 @@ assert dc.add_variant("Zed", "Zedu") is None
 assert "desativada" in dc.command("aprende Zedi para Zed")
 assert [r["variants"] for r in dc.get_rows()] == [["Zede"]] and dc.apply("Zedi") == "Zedi"
 
+# --- origem auto/manual (sem Tk): campo opcional, entradas antigas = manual
+from dictionary import row_origin
+op = os.path.join(tmp, "origin.json")
+old_json = {"terms": ["Jev"], "corrections": {"Geve": "Jev", "Velho": {"variants": ["Belho"], "enabled": True, "x": 1}}}
+json.dump(old_json, open(op, "w", encoding="utf-8"))
+do = Dictionary(op)
+assert [row_origin(r) for r in do.get_rows()] == ["manual", "manual"]        # arquivo antigo: tudo manual
+tok = do.add_learned("Dipgram", "Deepgram")
+assert tok and [row_origin(r) for r in do.get_rows()] == ["manual", "manual", "auto"]
+assert json.load(open(op, encoding="utf-8"))["corrections"]["Deepgram"]["origin"] == "auto"
+assert json.load(open(op, encoding="utf-8"))["corrections"]["Geve"] == "Jev"   # o resto não muda de formato
+do2 = Dictionary(op)                                                           # sobrevive à releitura
+assert [row_origin(r) for r in do2.get_rows()] == ["manual", "manual", "auto"] and do2.apply("o Dipgram") == "o Deepgram"
+do2.add_learned("Dipgrama", "Velho")                                           # variação em entrada manual: segue manual
+assert row_origin(next(r for r in do2.get_rows() if r["right"] == "Velho")) == "manual"
+assert do2.undo_learned(tok) and not any(r["right"] == "Deepgram" for r in do2.get_rows())  # undo ainda remove a linha 'auto'
+assert Dictionary(op).get_rows()[1]["extra"] == {"x": 1}
+
+# --- importar (sem Tk)
+import spelling_ui
+IMPORT_SAMPLE = """# nota
+Dipgram, Dipgran -> Deepgram
+Geve → Jev
+
+sem seta
+triste -> Trinity
+ -> vazio
+"""
+rows, skipped = spelling_ui.parse_import(IMPORT_SAMPLE)
+assert [(r["right"], r["variants"]) for r in rows] == [("Deepgram", ["Dipgram", "Dipgran"]), ("Jev", ["Geve"])], rows
+assert skipped == 3 and all(row_origin(r) == "manual" and r["enabled"] for r in rows)   # palavra comum e linhas ruins ficam de fora
+assert spelling_ui.parse_import("") == ([], 0)
+hk = spelling_ui.hotkey_from_event
+assert hk("F9", 0x4 | 0x1) == "ctrl+shift+f9" and hk("Control_L", 0x4) is None and hk("space", 0) is None
+assert spelling_ui.hotkey_label("ctrl+shift+f9") == "Ctrl+Shift+F9" and spelling_ui.hotkey_label("") == "Desligado"
+cfgp0 = os.path.join(tmp, "config0.json")
+json.dump({"language": "pt-BR"}, open(cfgp0, "w", encoding="utf-8"))
+spelling_ui.write_config_keys(cfgp0, {"auto_learn": False})
+assert json.load(open(cfgp0, encoding="utf-8")) == {"language": "pt-BR", "auto_learn": False}
+
 # --- REGRESSÃO 1: tela não apaga o que a voz aprendeu depois do retrato
 import tkinter as tk
-try:
-    root = tk.Tk(); root.withdraw()
-except Exception as e:
-    root = None
-    print("regressão 1 (Tk) pulada:", e)
+GUI = os.environ.get("DICTFLOW_TEST_GUI") == "1"   # testes que abrem janela (Tk) só rodam com isso ligado
+root = None
+if GUI:
+    try:
+        root = tk.Tk(); root.withdraw()
+    except Exception as e:
+        print("regressão 1 (Tk) pulada:", e)
+else:
+    print("NÃO TESTADO (sem DICTFLOW_TEST_GUI=1): regressão 1 com janela")
 if root is not None:
     import spelling_ui
     rp = os.path.join(tmp, "reg1.json")
@@ -172,6 +216,8 @@ for f in glob.glob(os.path.join(HERE, "**", "*.py"), recursive=True) + glob.glob
 
 # --- smoke Tk real (janela criada e destruída, nunca exibida)
 try:
+    if not GUI:
+        raise RuntimeError("NÃO TESTADO: precisa de DICTFLOW_TEST_GUI=1 (abre janela)")
     import tkinter as tk
     root = tk.Tk()
     root.withdraw()
@@ -193,14 +239,14 @@ else:
     sw.rows = [{"right": "Neo", "variants": ["New"], "except_before": ["a"], "except_after": [], "enabled": True, "legacy": False, "extra": {}},
                {"right": "Jev", "variants": ["Geve", "Jeve"], "except_before": [], "except_after": [], "enabled": False, "legacy": False, "extra": {}}]
     sw.refresh()
-    assert sw.visible_indices() == [0, 1] and sw.visible_indices("geve") == [1] and sw.visible_indices("ANTES: a") == [0]
+    assert sw.visible_indices() == [1, 0] and sw.visible_indices("geve") == [1] and sw.visible_indices("ANTES: a") == [0]  # A–Z
     assert sw.visible_indices("zzz") == []
     sw.search_var.set("jeve")
-    assert sw.tree.get_children() == ("1",) and sw.tree.selection() == ()
-    sw.tree.selection_set("1")
-    assert sw.selected() == 1                               # iid continua sendo o índice real da linha
+    assert sw.shown == [1] and sw.selected() is None
+    sw.select(1)
+    assert sw.selected() == 1                               # o índice é o da linha real
     sw.search_var.set("zzz")
-    assert sw.tree.get_children() == () and "Nada encontrado" in sw.empty.cget("text")
+    assert sw.shown == [] and "Nada encontrado" in sw.empty.cget("text")
     sw.search_var.set("")
     sw.rows = []
     sw.refresh()

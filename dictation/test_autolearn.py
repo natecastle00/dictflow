@@ -348,7 +348,10 @@ assert "aprendido Geve → Jev" in logtxt
 assert "senha" not in logtxt and "secreta" not in logtxt and "xyz" not in logtxt and "bancaria" not in logtxt, logtxt
 
 # ===================================================== worker UIA real ======================================
-if WIN:
+GUI = os.environ.get("DICTFLOW_TEST_GUI") == "1"   # o worker real abre janela Tk: só com isso ligado
+if WIN and not GUI:
+    print("NÃO TESTADO (sem DICTFLOW_TEST_GUI=1): worker UIA real")
+if WIN and GUI:
     import ctypes
     import tkinter as tk
     from ctypes import wintypes

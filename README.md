@@ -110,7 +110,9 @@ Atalho **Ctrl+Shift+F9** (config `correct_hotkey`, formato `[ctrl+][shift+][alt+
 
 ### Tela Auto spelling e avisos
 
-Menu da bandeja → **Auto spelling**. Paleta creme, branco e preto. Na tela: interruptor **Aprender sozinho** (grava `auto_learn` e vale na hora), atalho de correção com **Mudar** (aperte a combinação; o DictFlow valida e avisa se outro programa já usa) e **Padrão**, tabela de trocas com busca, **Nova troca / Editar / Excluir**, e **Testar** com Antes/Depois. Só as chaves alteradas são gravadas no `config.json`.
+Menu da bandeja → **Auto spelling** (janela **Dicionário**). Paleta creme, branco e preto. Topo: **Importar** (arquivo de texto, uma linha `errado -> certo`; palavra comum fica de fora) e **Adicionar**. Abas **Todas / Aprendidas / Manuais**, busca e ordem (A–Z ou recentes). Cartão "Corrija uma vez e o DictFlow aprende" (fecha no ✕). Lista de uma linha por palavra; as aprendidas sozinhas levam ✦. Clique numa linha para **Editar / Excluir** (duplo clique também edita). Tudo grava na hora. Também na tela: interruptor **Aprender sozinho** (grava `auto_learn`), atalho de correção com **Mudar** e **Padrão**, e **Testar** com Antes/Depois. Só as chaves alteradas são gravadas no `config.json`.
+
+Origem no `dictionary.json`: campo opcional `"origin": "auto"` na entrada. Sem o campo (arquivos antigos) = manual. Acrescentar variação a uma entrada manual não a muda.
 
 Quando aprende, o DictFlow mostra um aviso no canto inferior direito, sem tirar o foco do que você digita: **Desfazer** ou **Nunca** (8 s). Palavra comum pede **Sim/Não** (12 s; sem resposta, não aprende). O item **Desfazer último aprendizado** da bandeja continua como reserva.
 
@@ -132,7 +134,7 @@ Com `GEMINI_API_KEY` no `.env`, o texto final passa por um modelo Gemini antes d
 - A pontuação vem do contexto do texto, não do tom de voz. Opções no `config.json`: `polish`, `polish_model`, `polish_timeout_sec`, `polish_min_words`.
 - O texto das falas vai para a API do Google. Desligue com `"polish": false`.
 
-Testes: `cd dictation && python test_dictionary.py && python test_updater.py && python test_spelling.py && python test_autolearn.py`.
+Testes: `cd dictation && python test_dictionary.py && python test_updater.py && python test_spelling.py && python test_autolearn.py`. Por padrão rodam sem abrir janela; os trechos com Tk/worker real só rodam com `DICTFLOW_TEST_GUI=1`.
 
 ## Radar
 
