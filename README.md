@@ -104,9 +104,17 @@ Formato novo (o antigo `{"errado": "Certo"}` continua valendo e fica como está 
 - Para cadastrar Neo e Trinity no seu dicionário: `cd dictation && python migrate_seed.py` (idempotente, só acrescenta, cria `dictionary.json.bak`). Prefira rodar com o app fechado; se estiver aberto, o dicionário percebe a mudança no arquivo e a incorpora na próxima fala ou edição (nada que você aprendeu por voz se perde).
 - Limitações conhecidas: exceções comparam só a palavra vizinha imediata; entradas com exceções não entram na correção aproximada; aprender por voz numa entrada desativada é recusado (reative na tela).
 
-### Corrigir última fala (F9)
+### Corrigir última fala (Ctrl+Shift+F9)
 
-Atalho **F9** (config `correct_hotkey`; no macOS só pelo menu **✏️ Corrigir última fala**) abre o último texto ditado para edição. **Enter** confirma, **Esc** cancela. O DictFlow compara palavra a palavra e, para cada troca de até 3 palavras (ignorando maiúscula, acento, pontuação e plural simples), pergunta: **Salvar** (vira variação da palavra corrigida; se for palavra comum, abre a edição de exceções), **Não** ou **Nunca sugerir** (grava em `ignored_suggestions`). Nada é salvo sem clique.
+Atalho **Ctrl+Shift+F9** (config `correct_hotkey`, formato `[ctrl+][shift+][alt+]tecla`, ex.: `ctrl+shift+f9`, `ctrl+alt+k`; `"off"` desliga; Win e F8 são recusados; no macOS só pelo menu **✏️ Corrigir última fala**) abre o último texto ditado para edição. **Enter** confirma, **Esc** cancela. O DictFlow compara palavra a palavra e, para cada troca de até 3 palavras (ignorando maiúscula, acento, pontuação e plural simples), pergunta: **Salvar** (vira variação da palavra corrigida; se for palavra comum, abre a edição de exceções), **Não** ou **Nunca sugerir** (grava em `ignored_suggestions`). Nada é salvo sem clique.
+
+### Aprendizado automático
+
+Depois de colar um ditado, o DictFlow observa o campo em foco (Windows UI Automation) por alguns segundos. Se você corrigir uma palavra à mão, ele aprende a troca sozinho e mostra um aviso; o item **Desfazer último aprendizado** no menu da bandeja reverte. Palavras comuns continuam pedindo confirmação. Enter encerra a observação.
+
+- **Privacidade:** o texto do campo fica só em variáveis locais; nunca é gravado, logado ou enviado. O log diz apenas `aprendido X → Y`. Campos de senha são ignorados.
+- **Config:** `auto_learn` (true/false) e `autolearn_exclude_apps` (apps ignorados).
+- **Onde não funciona:** apps Tk e de widgets desenhados à mão (inclui as telas do próprio DictFlow), campos de senha, apps que não expõem texto via UIA, terminais, janelas UWP com pid diferente, macOS. Nesses casos use o atalho de correção.
 
 ### Formatação automática (pontuação e listas)
 
@@ -118,7 +126,7 @@ Com `GEMINI_API_KEY` no `.env`, o texto final passa por um modelo Gemini antes d
 - A pontuação vem do contexto do texto, não do tom de voz. Opções no `config.json`: `polish`, `polish_model`, `polish_timeout_sec`, `polish_min_words`.
 - O texto das falas vai para a API do Google. Desligue com `"polish": false`.
 
-Testes: `cd dictation && python test_dictionary.py && python test_updater.py && python test_spelling.py`.
+Testes: `cd dictation && python test_dictionary.py && python test_updater.py && python test_spelling.py && python test_autolearn.py`.
 
 ## Radar
 
