@@ -184,6 +184,12 @@ def parse_hotkey(text):
     return frozenset(mods), vk
 
 
+def hotkey_matches(spec, vk, ctrl, shift, alt, win):
+    """True só se a tecla e EXATAMENTE os modificadores do atalho estão pressionados (sem Win)."""
+    return (spec is not None and not win and vk == spec[1] and ("ctrl" in spec[0]) == ctrl
+            and ("shift" in spec[0]) == shift and ("alt" in spec[0]) == alt)
+
+
 def probe_hotkey(text):
     """Pergunta ao Windows (RegisterHotKey, registra e desregistra na hora) se outro programa já usa o atalho.
 
@@ -271,6 +277,10 @@ class Hotkeys:
         self._hook_proc_ref = None
         self.ctrl_vk = VK_LCONTROL
         self.win_vk = VK_LWIN
+
+    @property
+    def correct_vk(self):
+        return self.correct_spec[1] if self.correct_spec else None
 
     def set_correct_hotkey(self, text):
         """Troca o atalho de correção em tempo de execução. True se válido; senão desliga e avisa no log."""
@@ -369,12 +379,8 @@ class Hotkeys:
                     return 1
 
                 # Corrigir última fala: só com EXATAMENTE os modificadores pedidos (não engole Ctrl+F9 etc. de outros apps)
-                elif self.on_correct and is_down and not self.win_down:
-                    spec = self.correct_spec
-                    if (spec is not None and vk == spec[1]
-                            and ("ctrl" in spec[0]) == self.ctrl_down
-                            and ("shift" in spec[0]) == self.shift_down
-                            and ("alt" in spec[0]) == self.alt_down):
+                elif self.on_correct and is_down:
+                    if hotkey_matches(self.correct_spec, vk, self.ctrl_down, self.shift_down, self.alt_down, self.win_down):
                         self._swallow_up = vk
                         threading.Thread(target=self.on_correct, daemon=True).start()
                         return 1
