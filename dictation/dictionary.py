@@ -112,6 +112,11 @@ def suggest(original, edited, ignored=None):
     return out
 
 
+def row_origin(r):
+    """'auto' se a troca foi aprendida sozinha; 'manual' para o resto (inclui entradas antigas, sem o campo)."""
+    return "auto" if (r.get("extra") or {}).get("origin") == "auto" else "manual"
+
+
 def _row_key(r):
     """Identidade de uma linha: legada = (certo, variação); nova = certo."""
     if r.get("legacy") and r.get("variants"):
@@ -353,7 +358,7 @@ class Dictionary:
             row = next((r for r in self.rows if not r["legacy"] and _fold(r["right"]) == _fold(right)), None)
             created = row is None
             if created:
-                row = _new_row(right, [], legacy=False)
+                row = _new_row(right, [], legacy=False, extra={"origin": "auto"})
                 self.rows.append(row)
             row["variants"].append(wrong)
             self.save()
@@ -372,7 +377,9 @@ class Dictionary:
             if row is not None:
                 row["variants"] = [v for v in row["variants"] if _fold(v) != fw]
                 changed = True
-                if not row["variants"] and token.get("created_row") and not row["except_before"]                         and not row["except_after"] and not row["extra"]:
+                extras = [k for k in row["extra"] if k != "origin"]
+                if not row["variants"] and token.get("created_row") and not row["except_before"] \
+                        and not row["except_after"] and not extras:
                     self.rows.remove(row)
             else:
                 return False  # nada para desfazer: não restaura "deslocados" por cima de edição posterior
