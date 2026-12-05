@@ -228,6 +228,11 @@ class AutoLearner:
         now = self.clock() if now is None else now
         with self._lock:
             new, self._pending = self._pending, None
+        if not self.enabled:  # desligado na tela: descarta a observação sem aprender nada
+            if self._sess is not None:
+                self._end(self._sess, commit=False)
+            self._enter = self._esc = False
+            return
         enter, esc, self._enter, self._esc = self._enter, self._esc, False, False
         sess = self._sess
         if new is not None:
