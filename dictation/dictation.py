@@ -81,6 +81,15 @@ def load_config():
 config = load_config()
 dictionary = Dictionary(DICT_PATH, fuzzy=config.get("dictionary_fuzzy", True))
 
+def safe_command(text):
+    """Comando de voz do dicionário; falha ao gravar o arquivo (permissão, disco) não derruba o ditado."""
+    try:
+        return dictionary.command(text)
+    except OSError as e:
+        logger.error(f"Dicionário: não foi possível gravar o comando de voz: {e}")
+        return None
+
+
 # Audio Synthesizer via sounddevice
 AUDIO_SR = 44100
 vol = float(config.get("sound_volume", 0.35))
@@ -460,7 +469,7 @@ class DictFlowApp:
         self.root.after(0, lambda: self.hud.show_live(typed, text))
 
     def _live_final(self, text):
-        msg = dictionary.command(text)
+        msg = safe_command(text)
         if msg:
             play_sound("success")
             self.root.after(0, lambda: self.hud.show_result(msg, "📖 DICIONÁRIO"))
@@ -740,7 +749,7 @@ class DictFlowApp:
                 if alts:
                     transcript = alts[0].get("transcript", "").strip()
 
-            msg = dictionary.command(transcript) if transcript else None
+            msg = safe_command(transcript) if transcript else None
             if msg:
                 play_sound("success")
                 self.root.after(0, lambda: self.hud.show_result(msg, "📖 DICIONÁRIO"))

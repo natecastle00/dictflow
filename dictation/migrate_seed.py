@@ -1,6 +1,7 @@
 """Acrescenta Neo e Trinity ao dictionary.json (idempotente, só soma, faz backup .bak).
 
 Uso: python migrate_seed.py [caminho/do/dictionary.json]
+Prefira rodar com o app fechado; com ele aberto, o dicionário relê o arquivo na próxima fala ou edição.
 """
 import json
 import os
@@ -11,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = {
     "Neo": {
         "variants": ["New", "Néo"],
-        "except_before": ["a", "brand", "this", "that", "the", "my", "your", "our", "any", "every", "no", "some"],
+        "except_before": ["a", "brand", "this", "that", "the", "my", "your", "our", "any", "every", "no", "some", "is", "what's", "it's", "that's", "there's"],
         "except_after": ["york", "balance", "era", "year", "deal", "feature", "version", "jersey", "zealand",
                          "line", "post", "page", "tab", "window", "file", "folder", "user", "account", "message"],
         "enabled": True,
@@ -19,7 +20,7 @@ SEED = {
     "Trinity": {
         "variants": ["Triste"],
         "except_before": ["estou", "fiquei", "ficou", "muito", "tão", "mais", "ainda", "foi", "era", "é", "ser",
-                          "fica", "fico", "está", "sinto", "um", "uma", "meio", "bem", "tá", "pra", "para", "que"],
+                          "fica", "fico", "está", "sinto", "um", "uma", "meio", "bem", "tá", "pra", "para", "que", "achou", "achei", "acho"],
         "except_after": ["demais", "com", "pelo", "pela", "porque", "que", "e", "mas", "ao", "né", "de", "da",
                          "do", "por"],
         "enabled": True,
@@ -31,7 +32,7 @@ def migrate(path):
     """Retorna a lista de chaves acrescentadas. Nunca remove nem altera o que já existe."""
     data = {}
     if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)  # JSON inválido: erro, nada é gravado
         if not isinstance(data, dict):
             raise ValueError("dictionary.json não é um objeto JSON")

@@ -5,13 +5,13 @@
     "Gêve": "Jev",
     "Neo": {
       "variants": ["New", "Néo"],
-      "except_before": ["a", "brand", "this", "that", "the", "my", "your", "our", "any", "every", "no", "some"],
+      "except_before": ["a", "brand", "this", "that", "the", "my", "your", "our", "any", "every", "no", "some", "is", "what's", "it's", "that's", "there's"],
       "except_after": ["york", "balance", "era", "year", "deal", "feature", "version", "jersey", "zealand", "line", "post", "page", "tab", "window", "file", "folder", "user", "account", "message"],
       "enabled": true
     },
     "Trinity": {
       "variants": ["Triste"],
-      "except_before": ["estou", "fiquei", "ficou", "muito", "tão", "mais", "ainda", "foi", "era", "é", "ser", "fica", "fico", "está", "sinto", "um", "uma", "meio", "bem", "tá", "pra", "para", "que"],
+      "except_before": ["estou", "fiquei", "ficou", "muito", "tão", "mais", "ainda", "foi", "era", "é", "ser", "fica", "fico", "está", "sinto", "um", "uma", "meio", "bem", "tá", "pra", "para", "que", "achou", "achei", "acho"],
       "except_after": ["demais", "com", "pelo", "pela", "porque", "que", "e", "mas", "ao", "né", "de", "da", "do", "por"],
       "enabled": true
     }

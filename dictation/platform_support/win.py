@@ -140,14 +140,12 @@ VK_RCONTROL = 0xA3
 VK_F8 = 0x77
 
 
-def vk_from_name(name, default=None):
-    """'f9' -> 0x78, 'a' -> 0x41. Só teclas F1-F24 e letras/dígitos; outro valor usa o padrão."""
+def vk_from_name(name):
+    """'f9' -> 0x78. Só F1-F24; vazio, 'off' ou valor inválido -> None (atalho desligado)."""
     name = (name or "").strip().lower()
     if name.startswith("f") and name[1:].isdigit() and 1 <= int(name[1:]) <= 24:
         return 0x70 + int(name[1:]) - 1
-    if len(name) == 1 and name.isalnum() and name.isascii():
-        return ord(name.upper())
-    return default
+    return None
 
 
 def foreground_info():
@@ -177,7 +175,9 @@ class Hotkeys:
         self.on_release_both = on_release_both
         self.on_f8 = on_f8
         self.on_correct = on_correct
-        self.correct_vk = vk_from_name(correct_hotkey, 0x78)  # F9
+        self.correct_vk = vk_from_name(correct_hotkey)
+        if self.correct_vk is None and (correct_hotkey or "").strip().lower() not in ("", "off"):
+            logger.warning("correct_hotkey inválido (%r): use F1-F24, \"\" ou \"off\". Atalho desligado.", correct_hotkey)
         self.ctrl_down = False
         self.win_down = False
         self.hook = None
@@ -255,7 +255,7 @@ class Hotkeys:
                     return 1
 
                 # Corrigir última fala (F9): só sem Ctrl/Win, para não roubar Ctrl+F9 dos apps
-                elif (self.on_correct and vk == self.correct_vk and is_down
+                elif (self.on_correct and self.correct_vk and vk == self.correct_vk and is_down
                       and not self.ctrl_down and not self.win_down):
                     threading.Thread(target=self.on_correct, daemon=True).start()
                     return 1
