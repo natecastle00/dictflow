@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw
 import tkinter as tk
 from live import LiveTranscriber
 from dictionary import Dictionary
+from spelling_ui import SpellingWindow, CorrectionWindow
 from polish import polish, enabled as polish_enabled
 import updater
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar"))
@@ -418,6 +419,10 @@ class DictFlowApp:
         self.root = tk_root
         self.hud = DictationHUD(self.root)
         self.history_win = HistoryWindow(self.root)
+        self.spelling_win = SpellingWindow(self.root, dictionary)
+        self.last_dictated = ""
+        self.last_correct_time = 0
+        self.correct_win = CorrectionWindow(self.root, dictionary, lambda: self.last_dictated)
         self.api_key = get_deepgram_api_key()
         if not self.api_key:
             logger.warning("Credencial Deepgram não encontrada no .env!")
@@ -656,6 +661,7 @@ class DictFlowApp:
             self.root.after(0, self.hud.show_empty)
             self.update_tray_state("idle", f"DictFlow ({plat.HOTKEY_LABEL}) - Nenhuma fala")
             return
+        self.last_dictated = text
         play_sound("success")
         save_to_history(text)
         record_activity(text, getattr(self, "fg_app", ""), getattr(self, "fg_title", ""))
@@ -752,6 +758,7 @@ class DictFlowApp:
                 return
 
             # Sucesso
+            self.last_dictated = transcript
             play_sound("success")
             save_to_history(transcript)
             record_activity(transcript, getattr(self, "fg_app", ""), getattr(self, "fg_title", ""))
@@ -781,6 +788,19 @@ class DictFlowApp:
 
     def open_history(self, icon=None, item=None):
         self.root.after(0, self.history_win.show)
+
+    def open_spelling(self, icon=None, item=None):
+        self.root.after(0, self.spelling_win.show)
+
+    def open_correction(self, icon=None, item=None):
+        self.root.after(0, self.correct_win.show)
+
+    def on_correct_hotkey(self):
+        now = time.time()
+        if now - self.last_correct_time < 0.5:  # repetição de tecla
+            return
+        self.last_correct_time = now
+        self.open_correction()
 
     def open_config(self, icon=None, item=None):
         try:
@@ -847,11 +867,15 @@ class DictFlowApp:
         logger.info(f"Iniciando DictFlow com HUD e {plat.HOTKEY_LABEL}...")
         
         # Inicia Gancho de Baixo Nível
+        extra = {}
+        if sys.platform == "win32":  # macOS: Corrigir última fala só pelo menu
+            extra = {"on_correct": self.on_correct_hotkey, "correct_hotkey": config.get("correct_hotkey", "f9")}
         self.hook = plat.Hotkeys(
             on_press_both=self.on_press_both,
             on_release_both=self.on_release_both,
             on_f8=self.on_f8_toggle,
-            secondary=config.get("secondary_hotkey", "f8")
+            secondary=config.get("secondary_hotkey", "f8"),
+            **extra
         )
         self.hook.start()
         threading.Thread(target=self._auto_update_loop, daemon=True).start()
@@ -861,7 +885,9 @@ class DictFlowApp:
             pystray.MenuItem(f"🎙️ Alternar Gravação ({plat.HOTKEY_LABEL})", lambda icon, item: self.toggle_recording()),
             pystray.MenuItem("📋 Ver Histórico de Transcrições", self.open_history),
             pystray.MenuItem("⬆️ Atualizar DictFlow", lambda icon, item: threading.Thread(target=self._update_worker, args=(True,), daemon=True).start()),
-            pystray.MenuItem("📖 Dicionário (dictionary.json)", self.open_dictionary),
+            pystray.MenuItem("🔤 Auto spelling (trocas de palavras)", self.open_spelling),
+            pystray.MenuItem("✏️ Corrigir última fala", self.open_correction),
+            pystray.MenuItem("📖 Abrir dictionary.json", self.open_dictionary),
             pystray.MenuItem("⚙️ Configurações (config.json)", self.open_config),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("❌ Sair", self.exit_app)

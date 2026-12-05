@@ -74,6 +74,16 @@ assert json.load(open(sp, encoding="utf-8"))["corrections"]["Neo"] == {"variants
 np_ = os.path.join(tmp, "novo.json")
 assert migrate_seed.migrate(np_) == ["Neo", "Trinity"] and not os.path.exists(np_ + ".bak")
 
+# --- atalho F9 (Windows): nome -> tecla virtual, e Hotkeys aceita on_correct sem quebrar a assinatura antiga
+if sys.platform == "win32":
+    from platform_support import win
+    assert win.vk_from_name("f9") == 0x78 and win.vk_from_name("F8") == 0x77 and win.vk_from_name("a") == 0x41
+    assert win.vk_from_name("ctrl", 0x78) == 0x78 and win.vk_from_name("") is None
+    h = win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, secondary="f8")                 # assinatura antiga
+    assert h.on_correct is None and h.correct_vk == 0x78
+    h = win.Hotkeys(lambda: 0, lambda: 0, lambda: 0, on_correct=lambda: 0, correct_hotkey="f10")
+    assert h.correct_vk == 0x79
+
 # --- compila todos os .py
 for f in glob.glob(os.path.join(HERE, "**", "*.py"), recursive=True) + glob.glob(os.path.join(HERE, "..", "radar", "*.py")):
     py_compile.compile(f, cfile=os.path.join(tmp, "x.pyc"), doraise=True)

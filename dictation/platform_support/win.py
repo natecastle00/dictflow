@@ -140,6 +140,16 @@ VK_RCONTROL = 0xA3
 VK_F8 = 0x77
 
 
+def vk_from_name(name, default=None):
+    """'f9' -> 0x78, 'a' -> 0x41. Só teclas F1-F24 e letras/dígitos; outro valor usa o padrão."""
+    name = (name or "").strip().lower()
+    if name.startswith("f") and name[1:].isdigit() and 1 <= int(name[1:]) <= 24:
+        return 0x70 + int(name[1:]) - 1
+    if len(name) == 1 and name.isalnum() and name.isascii():
+        return ord(name.upper())
+    return default
+
+
 def foreground_info():
     try:
         hwnd = user32.GetForegroundWindow()
@@ -162,10 +172,12 @@ def foreground_info():
 
 # Low-Level Kernel Keyboard Hook (Ctrl + Win & F8)
 class Hotkeys:
-    def __init__(self, on_press_both, on_release_both, on_f8, secondary=None):
+    def __init__(self, on_press_both, on_release_both, on_f8, secondary=None, on_correct=None, correct_hotkey="f9"):
         self.on_press_both = on_press_both
         self.on_release_both = on_release_both
         self.on_f8 = on_f8
+        self.on_correct = on_correct
+        self.correct_vk = vk_from_name(correct_hotkey, 0x78)  # F9
         self.ctrl_down = False
         self.win_down = False
         self.hook = None
@@ -240,6 +252,12 @@ class Hotkeys:
                 # F8 Toggle
                 elif vk == VK_F8 and is_down:
                     threading.Thread(target=self.on_f8, daemon=True).start()
+                    return 1
+
+                # Corrigir última fala (F9): só sem Ctrl/Win, para não roubar Ctrl+F9 dos apps
+                elif (self.on_correct and vk == self.correct_vk and is_down
+                      and not self.ctrl_down and not self.win_down):
+                    threading.Thread(target=self.on_correct, daemon=True).start()
                     return 1
 
             return user32.CallNextHookEx(None, nCode, wParam, lParam)

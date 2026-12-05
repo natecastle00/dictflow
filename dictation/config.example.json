@@ -1,6 +1,7 @@
 {
   "hotkey": "ctrl+win",
   "secondary_hotkey": "f8",
+  "correct_hotkey": "f9",
   "model": "nova-3",
   "language": "pt-BR",
   "smart_format": true,
