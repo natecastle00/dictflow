@@ -1,18 +1,41 @@
-"""Dicionário pessoal do DictFlow: termos, correções e autoaprendizado."""
+"""Dicionário pessoal do DictFlow: termos, correções (com exceções) e autoaprendizado.
+
+Formatos aceitos em "corrections" (podem conviver no mesmo arquivo):
+  antigo: {"errado": "Certo"}
+  novo:   {"Certo": {"variants": ["new", "Néo"], "except_before": ["a"],
+                     "except_after": ["york"], "enabled": true}}
+"""
 import difflib
 import json
 import os
 import re
+import shutil
 import threading
 import unicodedata
 
 _WORD = re.compile(r"[\w'’-]+", re.UNICODE)
+_TOKEN = re.compile(r"\w+", re.UNICODE)
 _LEARN = re.compile(
     r"^\W*(?:aprend[ae]r?|corrij[ao]|corrig[ei]r?|corrige)\s+(.+?)\s+(?:para|como|por)\s+(.+?)\W*$",
     re.IGNORECASE)
 _ADD = re.compile(
     r"^\W*(?:adicion[ae]r?|anot[ae]r?)\s+(.+?)\s+(?:ao|no|em|ao meu)\s+dicion[aá]rio\W*$",
     re.IGNORECASE)
+
+# Palavras comuns (pt + en): uma variação assim troca texto normal sem querer.
+COMMON_WORDS = frozenset("""
+a o as os um uma uns umas e é ou mas que de da do das dos em no na nos nas por para pra com sem se
+ao aos à às já só não sim mais menos muito pouco bem mal tão ser foi era são está estou tá eu tu ele
+ela nós eles elas me te lhe meu minha seu sua isso isto esse essa este esta aquilo aqui ali lá onde
+como quando quem qual então também ainda sempre nunca hoje ontem amanhã agora depois antes
+novo nova novos novas triste tristes velho velha bom boa grande pequeno pequena
+the an and or but if of in on at to for with from by is are was were be been it this that these those
+i you he she we they my your his her our their me him them us not no yes new old good bad big small
+more less very much many some any all every one two just also then than so as up out about
+""".split())
+
+_PLURAL_SUFFIXES = ("s", "es")
+_GAP_CHARS = set(" -'" + chr(0x2019) + chr(9) + chr(13) + chr(10))  # separadores que não quebram o contexto
 
 
 def _fold(s):
@@ -30,38 +53,206 @@ def _phon(s):
     return s
 
 
+def is_common(phrase):
+    """True se TODAS as palavras da frase são comuns (pt/en): variação perigosa sem exceções."""
+    toks = [_fold(t) for t in _TOKEN.findall(phrase)]
+    common = {_fold(w) for w in COMMON_WORDS}
+    return bool(toks) and all(t in common for t in toks)
+
+
+def _clean_list(v):
+    if isinstance(v, str):
+        v = v.split(",")
+    if not isinstance(v, (list, tuple)):
+        return []
+    out = []
+    for x in v:
+        x = str(x).strip()
+        if x and _fold(x) not in {_fold(o) for o in out}:
+            out.append(x[:60])
+    return out
+
+
+def split_csv(text):
+    """'a, b ,c' -> ['a','b','c'] (para formulários)."""
+    return _clean_list(text)
+
+
+def _new_row(right, variants, except_before=(), except_after=(), enabled=True, legacy=False, extra=None):
+    return {"right": right, "variants": list(variants), "except_before": list(except_before),
+            "except_after": list(except_after), "enabled": bool(enabled), "legacy": legacy,
+            "extra": dict(extra or {})}
+
+
+def _same_plural(a, b):
+    a, b = _fold(a), _fold(b)
+    return any(a + s == b or b + s == a for s in _PLURAL_SUFFIXES)
+
+
+def suggest(original, edited, ignored=None):
+    """Compara o texto ditado com o editado e sugere pares (errado, certo).
+
+    Só troca de até 3 palavras de cada lado. Ignora maiúscula, acento, pontuação e plural simples.
+    ignored: pares (errado, certo) a não sugerir de novo.
+    """
+    a = _TOKEN.findall(original or "")
+    b = _TOKEN.findall(edited or "")
+    skip = {(_fold(x), _fold(y)) for x, y in (ignored or [])}
+    sm = difflib.SequenceMatcher(None, [_fold(t) for t in a], [_fold(t) for t in b], autojunk=False)
+    out = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag != "replace" or not (1 <= i2 - i1 <= 3 and 1 <= j2 - j1 <= 3):
+            continue
+        wrong, right = " ".join(a[i1:i2]), " ".join(b[j1:j2])
+        if _fold(wrong) == _fold(right) or _same_plural(wrong, right):
+            continue
+        if (_fold(wrong), _fold(right)) in skip or (wrong, right) in out:
+            continue
+        out.append((wrong, right))
+    return out
+
+
 class Dictionary:
     def __init__(self, path, fuzzy=True, threshold=0.85):
         self.path = path
         self.fuzzy = fuzzy
         self.threshold = threshold
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.terms = []
-        self.corrections = {}  # errado (fold) -> (errado original, certo)
+        self.rows = []          # linhas de correção (ver _new_row)
+        self.ignored = []       # [[errado, certo], ...] sugestões que o usuário silenciou
+        self.extra = {}         # chaves desconhecidas do JSON: nunca se perdem
         self.load()
 
+    # ---- leitura / gravação -------------------------------------------------
     def load(self):
         if not os.path.exists(self.path):
             return
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 d = json.load(f)
-            self.terms = [t for t in d.get("terms", []) if t.strip()]
-            self.corrections = {_fold(k): (k, v) for k, v in d.get("corrections", {}).items()}
+            if not isinstance(d, dict):
+                raise ValueError("raiz não é objeto")
+            terms = [t for t in d.get("terms", []) if isinstance(t, str) and t.strip()]
+            rows = []
+            for k, v in dict(d.get("corrections", {})).items():
+                if isinstance(v, str):
+                    rows.append(_new_row(v, [k], legacy=True))
+                elif isinstance(v, dict):
+                    known = {"variants", "except_before", "except_after", "enabled"}
+                    rows.append(_new_row(
+                        k, _clean_list(v.get("variants", [])), _clean_list(v.get("except_before", [])),
+                        _clean_list(v.get("except_after", [])), v.get("enabled", True) is not False,
+                        extra={x: y for x, y in v.items() if x not in known}))
+            ignored = [[str(p[0]), str(p[1])] for p in d.get("ignored_suggestions", [])
+                       if isinstance(p, (list, tuple)) and len(p) == 2]
+            extra = {k: v for k, v in d.items() if k not in ("terms", "corrections", "ignored_suggestions")}
         except Exception:
-            pass  # ponytail: arquivo corrompido vira dicionário vazio; não derruba o ditado
+            # ponytail: arquivo corrompido vira dicionário vazio; não derruba o ditado.
+            # Guarda uma cópia para o Nate recuperar à mão antes de qualquer gravação.
+            try:
+                shutil.copyfile(self.path, self.path + ".corrupt.bak")
+            except Exception:
+                pass
+            return
+        with self.lock:
+            self.terms, self.rows, self.ignored, self.extra = terms, rows, ignored, extra
+
+    def _to_json(self):
+        corr = {}
+        for r in self.rows:
+            if r["legacy"] and len(r["variants"]) == 1 and not r["extra"] and r["enabled"] \
+                    and not r["except_before"] and not r["except_after"]:
+                if r["variants"][0] not in corr:
+                    corr[r["variants"][0]] = r["right"]
+                continue
+            entry = corr.get(r["right"])
+            if isinstance(entry, dict):  # mesma palavra certa já existe: junta variações
+                entry["variants"] = _clean_list(entry["variants"] + r["variants"])
+                continue
+            e = {"variants": r["variants"]}
+            if r["except_before"]:
+                e["except_before"] = r["except_before"]
+            if r["except_after"]:
+                e["except_after"] = r["except_after"]
+            e["enabled"] = r["enabled"]
+            e.update(r["extra"])
+            corr[r["right"]] = e
+        data = dict(self.extra)
+        data["terms"] = self.terms
+        data["corrections"] = corr
+        if self.ignored:
+            data["ignored_suggestions"] = self.ignored
+        return data
 
     def save(self):
-        data = {"terms": self.terms,
-                "corrections": {w: r for w, r in self.corrections.values()}}
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+        with self.lock:
+            data = self._to_json()
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self.path)
 
+    # ---- API para a tela -----------------------------------------------------
+    def get_rows(self):
+        with self.lock:
+            return [{**r, "variants": list(r["variants"]), "except_before": list(r["except_before"]),
+                     "except_after": list(r["except_after"]), "extra": dict(r["extra"])}
+                    for r in self.rows]
+
+    def set_rows(self, rows):
+        """Substitui as correções (a tela devolve tudo) e grava. Linhas legacy não editadas continuam no formato antigo."""
+        clean = []
+        for r in rows:
+            right = str(r.get("right", "")).strip()[:60]
+            variants = _clean_list(r.get("variants", []))
+            if not right or not variants:
+                continue
+            clean.append(_new_row(right, variants, _clean_list(r.get("except_before", [])),
+                                  _clean_list(r.get("except_after", [])), r.get("enabled", True),
+                                  bool(r.get("legacy")), r.get("extra")))
+        with self.lock:
+            self.rows = clean
+            self.save()
+
+    def add_variant(self, right, variant, except_before=(), except_after=()):
+        """Adiciona 'variant' como variação de 'right' (cria a entrada se preciso). Retorna a linha."""
+        right, variant = right.strip()[:60], variant.strip()[:60]
+        if not right or not variant or variant == right:
+            return None
+        with self.lock:
+            fv = _fold(variant)
+            for r in self.rows:  # variação não pode ficar duplicada em outra entrada
+                if _fold(r["right"]) != _fold(right) and fv in {_fold(v) for v in r["variants"]}:
+                    r["variants"] = [v for v in r["variants"] if _fold(v) != fv]
+            self.rows = [r for r in self.rows if r["variants"]]
+            row = next((r for r in self.rows if not r["legacy"] and _fold(r["right"]) == _fold(right)), None)
+            if row is None:
+                row = _new_row(right, [], legacy=False)
+                self.rows.append(row)
+            if fv not in {_fold(v) for v in row["variants"]}:
+                row["variants"].append(variant)
+            row["except_before"] = _clean_list(row["except_before"] + list(except_before))
+            row["except_after"] = _clean_list(row["except_after"] + list(except_after))
+            self.save()
+            return row
+
+    def is_ignored(self, wrong, right):
+        with self.lock:
+            return any(_fold(a) == _fold(wrong) and _fold(b) == _fold(right) for a, b in self.ignored)
+
+    def ignore_suggestion(self, wrong, right):
+        with self.lock:
+            if not self.is_ignored(wrong, right):
+                self.ignored.append([wrong.strip(), right.strip()])
+                self.save()
+
+    # ---- termos e comandos ---------------------------------------------------
     def keyterms(self):
-        """Termos enviados ao Deepgram (nova-3 keyterm): certos + destinos das correções."""
-        out = list(dict.fromkeys(self.terms + [r for _, r in self.corrections.values()]))
+        """Termos enviados ao Deepgram (nova-3 keyterm): certos + destinos das correções ativas."""
+        with self.lock:
+            rights = [r["right"] for r in self.rows if r["enabled"]]
+            out = list(dict.fromkeys(self.terms + rights))
         return out[:100]
 
     def add_term(self, term):
@@ -72,11 +263,20 @@ class Dictionary:
                 self.save()
 
     def add_correction(self, wrong, right):
+        """Comando de voz 'aprende X para Y': mantém o formato antigo, ou acrescenta à entrada nova de Y."""
         wrong, right = wrong.strip()[:60], right.strip()[:60]
         if not wrong or not right or _fold(wrong) == _fold(right) and wrong == right:
             return False
         with self.lock:
-            self.corrections[_fold(wrong)] = (wrong, right)
+            fw = _fold(wrong)
+            for r in self.rows:
+                r["variants"] = [v for v in r["variants"] if _fold(v) != fw]
+            self.rows = [r for r in self.rows if r["variants"]]
+            new = next((r for r in self.rows if not r["legacy"] and _fold(r["right"]) == _fold(right)), None)
+            if new is not None:
+                new["variants"].append(wrong)
+            else:
+                self.rows.append(_new_row(right, [wrong], legacy=True))
             if _fold(right) not in {_fold(t) for t in self.terms}:
                 self.terms.append(right)
             self.save()
@@ -93,25 +293,94 @@ class Dictionary:
             return f"Adicionado: {m[1]}"
         return None
 
+    # ---- aplicação -----------------------------------------------------------
+    def test(self, text):
+        """Simula as trocas sem gravar nada. Retorna (texto trocado, [(original, novo), ...])."""
+        return self._run(text)
+
     def apply(self, text):
+        return self._run(text)[0]
+
+    def _run(self, text):
         with self.lock:
-            corr = dict(self.corrections)
-            terms = list(self.terms) + [r for _, r in corr.values()]
+            rows = self.get_rows()
+            terms = list(self.terms)
+        changes = []
+        # palavras que o fuzzy nunca pode mexer: exceções, variações desativadas
+        protect = set()
+        rules = []  # (tokens dobrados da variação, row)
+        for r in rows:
+            for w in r["except_before"] + r["except_after"]:
+                protect.update(_fold(t) for t in _TOKEN.findall(w))
+            for v in r["variants"]:
+                toks = [_fold(t) for t in _TOKEN.findall(v)]
+                if not toks:
+                    continue
+                if r["enabled"]:
+                    rules.append((toks, r))
+                else:
+                    protect.update(toks)
+                    protect.update(_fold(t) for t in _TOKEN.findall(r["right"]))
+        rules.sort(key=lambda x: (len(x[0]), sum(map(len, x[0]))), reverse=True)
+
         # 1) regras explícitas, frase mais longa primeiro, palavra inteira, sem acento/caixa
-        for key in sorted(corr, key=len, reverse=True):
-            wrong, right = corr[key]
-            pat = r"(?<![\w])" + r"\s+".join(re.escape(w) for w in wrong.split()) + r"(?![\w])"
-            text = re.sub(pat, lambda _m, r=right: r, text, flags=re.IGNORECASE)
+        toks = [(m.start(), m.end(), _fold(m.group(0))) for m in _TOKEN.finditer(text)]
+
+        def gap_ok(i, j):  # só espaço/hífen entre vizinhas (pontuação quebra o contexto)
+            return not (set(text[toks[i][1]:toks[j][0]]) - _GAP_CHARS)
+
+        out, last, i = [], 0, 0
+        while i < len(toks):
+            hit = None
+            for vt, r in rules:
+                n = len(vt)
+                if i + n > len(toks) or [t[2] for t in toks[i:i + n]] != vt:
+                    continue
+                if any(not gap_ok(k, k + 1) for k in range(i, i + n - 1)):
+                    continue
+                before = _fold_set(r["except_before"]) if i > 0 and gap_ok(i - 1, i) else set()
+                after = _fold_set(r["except_after"]) if i + n < len(toks) and gap_ok(i + n - 1, i + n) else set()
+                if (i > 0 and toks[i - 1][2] in before) or (i + n < len(toks) and toks[i + n][2] in after):
+                    protect.update(vt)  # excepted: nem regra nem fuzzy podem trocar
+                    continue
+                hit = (n, r)
+                break
+            if hit is None:
+                i += 1
+                continue
+            n, r = hit
+            s, e = toks[i][0], toks[i + n - 1][1]
+            if text[s:e] != r["right"]:
+                changes.append((text[s:e], r["right"]))
+            out.append(text[last:s])
+            out.append(r["right"])
+            last = e
+            i += n
+        out.append(text[last:])
+        text = "".join(out)
+
         # 2) fuzzy fonético contra os termos (pega "Geve" → "Jev" sem regra)
-        if self.fuzzy and terms:
-            keys = {_phon(t): t for t in terms if " " not in t.strip() and len(t) >= 3}
-            def fix(m):
-                w = m.group(0)
-                if _fold(w) in {_fold(t) for t in terms}:
+        if self.fuzzy:
+            # entradas com exceções são ambíguas por natureza: o fuzzy não as usa como alvo
+            ambiguous = {_fold(r["right"]) for r in rows if r["except_before"] or r["except_after"]}
+            terms_f = [t for t in terms + [r["right"] for r in rows if r["enabled"]]
+                       if _fold(t) not in ambiguous]
+            keys = {_phon(t): t for t in terms_f if " " not in t.strip() and len(t) >= 3}
+            known = {_fold(t) for t in terms_f}
+            if keys:
+                def fix(m):
+                    w = m.group(0)
+                    f = _fold(w)
+                    if f in known or f in ambiguous or len(w) < 3 or any(t in protect for t in _TOKEN.findall(f)):
+                        return w
+                    best = difflib.get_close_matches(_phon(w), list(keys), n=1, cutoff=self.threshold)
+                    if best:
+                        changes.append((w, keys[best[0]]))
+                        return keys[best[0]]
                     return w
-                if len(w) < 3:
-                    return w
-                best = difflib.get_close_matches(_phon(w), list(keys), n=1, cutoff=self.threshold)
-                return keys[best[0]] if best else w
-            text = _WORD.sub(fix, text)
-        return text
+                text = _WORD.sub(fix, text)
+        return text, changes
+
+
+def _fold_set(words):
+    return {_fold(w) for w in words}
