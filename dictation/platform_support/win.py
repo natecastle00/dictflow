@@ -148,6 +148,79 @@ def vk_from_name(name):
     return None
 
 
+_NAMED_KEYS = {"scrolllock": 0x91, "scroll": 0x91, "insert": 0x2D, "ins": 0x2D, "pause": 0x13}
+_MOD_ALIASES = {"ctrl": "ctrl", "control": "ctrl", "shift": "shift", "alt": "alt"}
+_WIN_NAMES = {"win", "windows", "cmd", "super", "meta"}
+MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x4000
+
+
+def parse_hotkey(text):
+    """'ctrl+shift+f9' -> (frozenset({'ctrl','shift'}), 0x78); inválido, '' ou 'off' -> None.
+
+    Aceita "[ctrl+][shift+][alt+]tecla" (tecla = F1-F24, letra, ScrollLock, Insert ou Pause); 'f9' sozinho vale.
+    Recusa: Win (Ctrl+Win é a gravação), F8 (alterna a gravação) e Alt+letra / Ctrl+Alt+letra (AltGr do ABNT2).
+    Letra sozinha ou só com Shift também é recusada: digitaria o texto.
+    """
+    parts = [p.strip() for p in (text or "").strip().lower().split("+")]
+    if not parts or any(not p for p in parts):
+        return None
+    key, mods = parts[-1], set()
+    for m in parts[:-1]:
+        if m in _WIN_NAMES or m not in _MOD_ALIASES:
+            return None
+        mods.add(_MOD_ALIASES[m])
+    if key in _WIN_NAMES:
+        return None
+    letter = len(key) == 1 and "a" <= key <= "z"
+    vk = vk_from_name(key)
+    if vk is None:
+        vk = _NAMED_KEYS.get(key)
+    if vk is None and letter:
+        vk = ord(key.upper())
+    if vk is None or vk == VK_F8:
+        return None
+    if letter and ("ctrl" not in mods or "alt" in mods):
+        return None
+    return frozenset(mods), vk
+
+
+def probe_hotkey(text):
+    """Pergunta ao Windows (RegisterHotKey, registra e desregistra na hora) se outro programa já usa o atalho.
+
+    Retorna 'free', 'busy' (já em uso por outro programa) ou 'invalid'.
+    """
+    spec = parse_hotkey(text)
+    if spec is None:
+        return "invalid"
+    mods, vk = spec
+    flags = MOD_NOREPEAT | (MOD_CONTROL if "ctrl" in mods else 0) | (MOD_SHIFT if "shift" in mods else 0) \
+        | (MOD_ALT if "alt" in mods else 0)
+    hid = 0x7A11
+    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+    user32.RegisterHotKey.restype = wintypes.BOOL
+    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    if user32.RegisterHotKey(None, hid, flags, vk):
+        user32.UnregisterHotKey(None, hid)
+        return "free"
+    return "busy"
+
+
+def foreground_hwnd():
+    try:
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def pid_of_hwnd(hwnd):
+    try:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        return int(pid.value)
+    except Exception:
+        return 0
+
+
 def foreground_info():
     try:
         hwnd = user32.GetForegroundWindow()
@@ -168,24 +241,48 @@ def foreground_info():
         return "", ""
 
 
-# Low-Level Kernel Keyboard Hook (Ctrl + Win & F8)
+_SHIFT_VKS = (0x10, 0xA0, 0xA1)
+_ALT_VKS = (0x12, 0xA4, 0xA5)
+_REPORTED_KEYS = {0x0D: 0x0D, 0x1B: 0x1B, 0x08: 0x08}  # Enter, Esc, Backspace; as demais viram 0 (não guardamos qual tecla)
+
+
+# Low-Level Kernel Keyboard Hook (Ctrl + Win, F8 e atalho de correção)
 class Hotkeys:
-    def __init__(self, on_press_both, on_release_both, on_f8, secondary=None, on_correct=None, correct_hotkey="f9"):
+    def __init__(self, on_press_both, on_release_both, on_f8, secondary=None, on_correct=None,
+                 correct_hotkey="ctrl+shift+f9", on_user_key=None):
         self.on_press_both = on_press_both
         self.on_release_both = on_release_both
         self.on_f8 = on_f8
         self.on_correct = on_correct
-        self.correct_vk = vk_from_name(correct_hotkey)
-        if self.correct_vk is None and (correct_hotkey or "").strip().lower() not in ("", "off"):
-            logger.warning("correct_hotkey inválido (%r): use F1-F24, \"\" ou \"off\". Atalho desligado.", correct_hotkey)
+        # on_user_key(vk): chamado DENTRO do gancho para toda tecla física que não é modificador; vk só vem para
+        # Enter/Esc/Backspace (as outras chegam como 0). Tem de ser instantâneo: sem I/O.
+        self.on_user_key = on_user_key
+        self.last_user_input = 0.0  # time.monotonic() da última tecla física (não modificador)
+        self.correct_spec = None
+        self.set_correct_hotkey(correct_hotkey)
         self.ctrl_down = False
+        self.shift_down = False
+        self.alt_down = False
         self.win_down = False
+        self._swallow_up = None
         self.hook = None
         self.thread = None
         self.stop_event = threading.Event()
         self._hook_proc_ref = None
         self.ctrl_vk = VK_LCONTROL
         self.win_vk = VK_LWIN
+
+    def set_correct_hotkey(self, text):
+        """Troca o atalho de correção em tempo de execução. True se válido; senão desliga e avisa no log."""
+        spec = parse_hotkey(text)
+        self.correct_spec = spec
+        if spec is None:
+            if (text or "").strip().lower() in ("", "off"):
+                logger.info("correct_hotkey desligado.")
+            else:
+                logger.warning("correct_hotkey inválido (%r): use [ctrl+][shift+][alt+]F1-F24/letra/ScrollLock/Insert/Pause "
+                               "(sem Win, sem F8, sem Alt+letra), \"\" ou \"off\". Atalho desligado.", text)
+        return spec is not None
 
     def held_modifiers(self):
         out = []
@@ -225,6 +322,10 @@ class Hotkeys:
                 is_down = wParam in (WM_KEYDOWN, WM_SYSKEYDOWN)
                 is_up = wParam in (WM_KEYUP, WM_SYSKEYUP)
 
+                if self._swallow_up is not None and vk == self._swallow_up and is_up:
+                    self._swallow_up = None
+                    return 1  # solta junto a tecla do atalho que engolimos
+
                 prev_both = self.ctrl_down and self.win_down
 
                 if vk in (VK_CONTROL, VK_LCONTROL, VK_RCONTROL):
@@ -235,6 +336,19 @@ class Hotkeys:
                     self.win_down = is_down
                     if is_down:
                         self.win_vk = vk
+                elif vk in _SHIFT_VKS:
+                    self.shift_down = is_down
+                elif vk in _ALT_VKS:
+                    self.alt_down = is_down
+                elif is_down:
+                    # tecla física (não modificador): só "houve digitação" + Enter/Esc/Backspace
+                    self.last_user_input = time.monotonic()
+                    cb = self.on_user_key
+                    if cb:
+                        try:
+                            cb(_REPORTED_KEYS.get(vk, 0))
+                        except Exception:
+                            pass
 
                 curr_both = self.ctrl_down and self.win_down
 
@@ -254,11 +368,16 @@ class Hotkeys:
                     threading.Thread(target=self.on_f8, daemon=True).start()
                     return 1
 
-                # Corrigir última fala (F9): só sem Ctrl/Win, para não roubar Ctrl+F9 dos apps
-                elif (self.on_correct and self.correct_vk and vk == self.correct_vk and is_down
-                      and not self.ctrl_down and not self.win_down):
-                    threading.Thread(target=self.on_correct, daemon=True).start()
-                    return 1
+                # Corrigir última fala: só com EXATAMENTE os modificadores pedidos (não engole Ctrl+F9 etc. de outros apps)
+                elif self.on_correct and is_down and not self.win_down:
+                    spec = self.correct_spec
+                    if (spec is not None and vk == spec[1]
+                            and ("ctrl" in spec[0]) == self.ctrl_down
+                            and ("shift" in spec[0]) == self.shift_down
+                            and ("alt" in spec[0]) == self.alt_down):
+                        self._swallow_up = vk
+                        threading.Thread(target=self.on_correct, daemon=True).start()
+                        return 1
 
             return user32.CallNextHookEx(None, nCode, wParam, lParam)
 
@@ -268,7 +387,7 @@ class Hotkeys:
             logger.error(f"Falha ao instalar gancho Win32: {ctypes.GetLastError()}")
             return
 
-        logger.info("Gancho Win32 (Ctrl + Win & F8) ativo.")
+        logger.info("Gancho Win32 (Ctrl + Win, F8 e atalho de correção) ativo.")
         msg = wintypes.MSG()
         while not self.stop_event.is_set():
             if user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
