@@ -210,6 +210,66 @@ st = os.stat(xp); os.utime(xp, ns=(st.st_atime_ns, st.st_mtime_ns + 12_000_000_0
 app.add_term("Outro")
 assert json.load(open(xp, encoding="utf-8"))["terms"] == ["Novo", "Outro"]
 
+# --- REGRESSÃO 3: formulário Nova troca/Editar nunca fica oculto segurando o grab (janela do Dicionário "morta")
+# Abre janelas de verdade: só roda no desktop oculto (DICTFLOW_TEST_HIDDEN_DESKTOP=1), nunca na tela do usuário.
+if GUI and os.environ.get("DICTFLOW_TEST_HIDDEN_DESKTOP") == "1":
+    import time
+    import spelling_ui
+    root = tk.Tk(); root.withdraw()
+    r3 = os.path.join(tmp, "reg3.json")
+    json.dump({"terms": [], "corrections": {"Geve": "Jev"}}, open(r3, "w", encoding="utf-8"))
+    d3 = Dictionary(r3)
+    sw = spelling_ui.SpellingWindow(root, d3)
+    sw.show()
+    root.update()
+    assert sw.window.winfo_viewable()
+
+    def pump(secs, until=None):
+        t0 = time.time()
+        while time.time() - t0 < secs and not (until and until()):
+            root.update(); time.sleep(0.01)
+
+    sw.add(); pump(0.3)
+    f = sw.form
+    assert f.window.winfo_viewable()
+    assert f.window.grab_current() == f.window, "formulário visível deve segurar o grab"
+    sw.add(); assert sw.form is f                       # segundo Adicionar não empilha outro formulário
+    # estado do bug: formulário oculto com o grab na mão -> tem que se recuperar sozinho
+    f.window.withdraw(); root.update()
+    assert f.window.grab_current() is None, "grab preso a janela oculta (bug do Dicionário morto)"
+    pump(2, lambda: f.window.winfo_viewable())
+    assert f.window.winfo_viewable(), "formulário oculto não reapareceu"
+    assert f.window.grab_current() == f.window
+    # adicionar
+    f.vars["right"].set("Neo3"); f.vars["variants"].set("Nio, Niu")
+    f.ok(); pump(0.2)
+    assert not f.window.winfo_exists() and sw.window.grab_current() is None
+    assert Dictionary(r3).apply("Nio") == "Neo3" and Dictionary(r3).apply("Niu") == "Neo3"
+    # editar
+    idx = next(i for i, r in enumerate(sw.rows) if r["right"] == "Neo3")
+    sw.sel = idx; sw.edit(); pump(0.3)
+    f = sw.form
+    assert f.vars["right"].get() == "Neo3" and f.window.winfo_viewable()
+    f.vars["variants"].set("Nio, Nuu"); f.ok(); pump(0.2)
+    d = Dictionary(r3)
+    assert d.apply("Nuu") == "Neo3" and d.apply("Niu") == "Niu" and d.apply("Geve") == "Jev"
+    # remover
+    sw.sel = next(i for i, r in enumerate(sw.rows) if r["right"] == "Neo3"); sw.delete(); pump(0.2)
+    d = Dictionary(r3)
+    assert d.apply("Nuu") == "Nuu" and d.apply("Geve") == "Jev"
+    # minimizar/restaurar a janela-mãe com o formulário aberto não deixa grab em janela oculta
+    sw.add(); pump(0.3); f = sw.form
+    sw.window.iconify(); pump(0.4)
+    assert f.window.grab_current() in (None, f.window) and not (f.window.grab_current() == f.window and not f.window.winfo_viewable())
+    sw.window.deiconify(); pump(1.5, lambda: f.window.winfo_viewable())
+    assert f.window.winfo_viewable()
+    f.window.destroy(); pump(0.1)
+    assert sw.window.grab_current() is None
+    sw.window.destroy(); root.destroy()
+    print("regressão 3 (formulário do Dicionário) ok")
+else:
+    print("NÃO TESTADO (precisa de DICTFLOW_TEST_HIDDEN_DESKTOP=1): regressão 3 formulário do Dicionário")
+
 # --- compila todos os .py
 for f in glob.glob(os.path.join(HERE, "**", "*.py"), recursive=True) + glob.glob(os.path.join(HERE, "..", "radar", "*.py")):
     py_compile.compile(f, cfile=os.path.join(tmp, "x.pyc"), doraise=True)

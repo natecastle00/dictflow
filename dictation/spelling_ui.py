@@ -257,16 +257,57 @@ def _present(win, visible, modal_parent=None):
     if not visible:  # testes: cria a janela real sem mostrar
         win.withdraw()
         return
+    if modal_parent is not None:
+        win.transient(modal_parent)  # antes de mostrar: dono definido já no mapeamento
+    win.deiconify()
+    win.update_idletasks()
     win.lift()
     win.attributes("-topmost", True)
-    win.after(300, lambda: win.attributes("-topmost", False))
+    win.after(300, lambda: win.winfo_exists() and win.attributes("-topmost", False))
     win.focus_force()
     if modal_parent is not None:
-        win.transient(modal_parent)
+        _make_modal(win, modal_parent)
+
+
+def _make_modal(win, parent):
+    """Trava a janela-mãe só enquanto o formulário está de fato na tela.
+
+    Bug antigo: o formulário podia ficar oculto (withdrawn) segurando o grab; a janela-mãe parava de
+    responder a cliques ('não consegui fazer nada'). Agora: grab só com a janela visível, solta ao
+    ocultar, e uma conferência reexibe o formulário se ele sumir sem o usuário ter fechado.
+    """
+    def grab():
         try:
-            win.grab_set()
+            if win.winfo_exists() and win.winfo_viewable():
+                win.grab_set()
         except tk.TclError:
             pass
+
+    def release():
+        try:
+            if win.winfo_exists() and win.grab_current() == win:
+                win.grab_release()
+        except tk.TclError:
+            pass
+
+    win.bind("<Map>", lambda e: grab() if e.widget is win else None, add="+")
+    win.bind("<Unmap>", lambda e: release() if e.widget is win else None, add="+")
+
+    def recheck(left):
+        try:
+            if not win.winfo_exists():
+                return
+            if not win.winfo_viewable() and parent.winfo_exists() and parent.winfo_viewable():
+                win.deiconify()
+                win.lift()
+                win.focus_force()
+            grab()
+        except tk.TclError:
+            return
+        if left:
+            win.after(250, lambda: recheck(left - 1))
+    grab()
+    win.after(150, lambda: recheck(3))
 
 
 # ---- formulário --------------------------------------------------------------------------------------------------
@@ -458,6 +499,7 @@ class SpellingWindow:
 
     def show(self, visible=True):
         if self.window is not None and self.window.winfo_exists():
+            self.window.deiconify()  # minimizada/oculta: volta para a tela
             self.window.lift()
             self.window.focus_force()
             return
@@ -749,18 +791,36 @@ class SpellingWindow:
         return self.sel
 
     # ações (todas gravam na hora) ----------------------------------------------
+    def _open_form(self, row, on_ok, title):
+        """Um formulário por vez: se já há um aberto, traz ele para frente em vez de empilhar outro."""
+        f = getattr(self, "form", None)
+        if f is not None and f.window.winfo_exists():
+            f.window.deiconify()
+            f.window.lift()
+            f.window.focus_force()
+            return f
+        self.form = EntryForm(self.window, row, on_ok, title)
+        return self.form
+
     def add(self):
-        EntryForm(self.window, {}, lambda v: (self.rows.append(v), self.save()), "Nova troca")
+        self._open_form({}, lambda v: (self.rows.append(v), self.save()), "Nova troca")
 
     def edit(self):
         i = self.selected()
         if i is None:
             return
+        row = self.rows[i]
+        uid = row.get("_uid")
 
         def done(v):
-            self.rows[i] = v
+            # linha achada pelo _uid, não pela posição: a lista pode ter sido recarregada com o formulário aberto
+            k = next((n for n, r in enumerate(self.rows) if uid is not None and r.get("_uid") == uid), None)
+            if k is None:
+                self.rows.append(v)
+            else:
+                self.rows[k] = v
             self.save()
-        EntryForm(self.window, self.rows[i], done, "Editar troca")
+        self._open_form(row, done, "Editar troca")
 
     def delete(self):
         i = self.selected()
