@@ -109,7 +109,7 @@ class SpellingWindow:
             self.window.focus_force()
             return
         self.dictionary.load()  # pega edições feitas à mão no arquivo
-        self.rows = self.dictionary.get_rows()
+        self._load_rows()
         self.window = w = tk.Toplevel(self.root)
         w.title("Auto spelling - DictFlow")
         w.configure(bg=BG)
@@ -165,6 +165,24 @@ class SpellingWindow:
         _present(w, visible)
 
     # tabela ---------------------------------------------------------------
+    def _load_rows(self):
+        """Retrato do dicionário vivo. Cada linha ganha um _uid para a tela saber o que o usuário mudou."""
+        self.rows = self.dictionary.get_rows()
+        self.snapshot = {}
+        for i, r in enumerate(self.rows):
+            r["_uid"] = i
+            self.snapshot[i] = {k: (list(v) if isinstance(v, list) else v) for k, v in r.items()}
+
+    def diff(self):
+        """(adicionadas, editadas, removidas) em relação ao retrato: só isso é aplicado ao salvar."""
+        fields = ("right", "variants", "except_before", "except_after", "enabled")
+        added = [r for r in self.rows if "_uid" not in r]
+        kept = {r["_uid"]: r for r in self.rows if "_uid" in r}
+        edited = [(self.snapshot[u], r) for u, r in kept.items()
+                  if any(r.get(f) != self.snapshot[u].get(f) for f in fields)]
+        removed = [o for u, o in self.snapshot.items() if u not in kept]
+        return added, edited, removed
+
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
         for i, r in enumerate(self.rows):
@@ -202,8 +220,9 @@ class SpellingWindow:
 
     def save(self):
         """Grava no arquivo e deixa o dicionário vivo do app já com as trocas."""
-        self.dictionary.set_rows(self.rows)
-        self.rows = self.dictionary.get_rows()
+        added, edited, removed = self.diff()
+        self.dictionary.apply_changes(added, edited, removed)  # sobre o estado atual: não apaga o que a voz aprendeu
+        self._load_rows()
         self.refresh()
         self.status.config(text="Salvo ✔")
         if self.on_saved:
@@ -215,6 +234,7 @@ class SpellingWindow:
         sim = Dictionary.__new__(Dictionary)
         sim.fuzzy, sim.threshold = self.dictionary.fuzzy, self.dictionary.threshold
         sim.lock, sim.terms, sim.rows = self.dictionary.lock, list(self.dictionary.terms), self._sim_rows()
+        sim._refresh = lambda: None  # simulação não lê nem grava arquivo
         out, changes = sim.test(self.test_var.get())
         self.after_var.set(out + (f"   ({len(changes)} troca{'s' if len(changes) != 1 else ''})" if changes else ""))
 
@@ -320,12 +340,19 @@ class CorrectionWindow:
             def done(v):
                 for var in v["variants"]:
                     self.dictionary.add_variant(v["right"], var, v["except_before"], v["except_after"])
-                self._saved()
+                if self.dictionary.is_disabled(v["right"]):
+                    messagebox.showwarning("Auto spelling", f"A entrada \"{v['right']}\" está desativada. "
+                                           "Reative-a na tela Auto spelling.", parent=self.window)
+                else:
+                    self._saved()
                 self._pop()
             EntryForm(self.window, {"right": right, "variants": [wrong]}, done, "Exceções da nova troca")
             return
-        self.dictionary.add_variant(right, wrong)
-        self._saved()
+        if self.dictionary.add_variant(right, wrong) is None and self.dictionary.is_disabled(right):
+            messagebox.showwarning("Auto spelling", f"A entrada \"{right}\" está desativada. Reative-a na tela "
+                                   "Auto spelling para acrescentar variações.", parent=self.window)
+        else:
+            self._saved()
         self._pop()
 
     def _saved(self):

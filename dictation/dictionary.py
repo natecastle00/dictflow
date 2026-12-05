@@ -14,7 +14,7 @@ import threading
 import unicodedata
 
 _WORD = re.compile(r"[\w'’-]+", re.UNICODE)
-_TOKEN = re.compile(r"\w+", re.UNICODE)
+_TOKEN = re.compile(r"\w+(?:['’]\w+)*", re.UNICODE)
 _LEARN = re.compile(
     r"^\W*(?:aprend[ae]r?|corrij[ao]|corrig[ei]r?|corrige)\s+(.+?)\s+(?:para|como|por)\s+(.+?)\W*$",
     re.IGNORECASE)
@@ -39,7 +39,7 @@ _BREAK_CHARS = set(".!?;:" + chr(0x2026) + chr(10))  # fim de frase: quebra o co
 
 
 def _fold(s):
-    s = unicodedata.normalize("NFD", s.lower())
+    s = unicodedata.normalize("NFD", s.lower().replace("’", "'"))
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
 
@@ -112,6 +112,13 @@ def suggest(original, edited, ignored=None):
     return out
 
 
+def _row_key(r):
+    """Identidade de uma linha: legada = (certo, variação); nova = certo."""
+    if r.get("legacy") and r.get("variants"):
+        return ("L", _fold(r["right"]), _fold(r["variants"][0]))
+    return ("N", _fold(r["right"]))
+
+
 class Dictionary:
     def __init__(self, path, fuzzy=True, threshold=0.85):
         self.path = path
@@ -122,14 +129,28 @@ class Dictionary:
         self.rows = []          # linhas de correção (ver _new_row)
         self.ignored = []       # [[errado, certo], ...] sugestões que o usuário silenciou
         self.extra = {}         # chaves desconhecidas do JSON: nunca se perdem
+        self._mtime = None      # mtime do arquivo na última leitura/gravação nossa
         self.load()
 
     # ---- leitura / gravação -------------------------------------------------
+    def _stat(self):
+        try:
+            return os.stat(self.path).st_mtime_ns
+        except OSError:
+            return None
+
+    def _refresh(self):
+        """Mudança externa no arquivo (ex.: migrate_seed.py, edição à mão): relê antes de qualquer mutação."""
+        with self.lock:
+            if self._stat() != self._mtime:
+                self.load()
+
     def load(self):
         if not os.path.exists(self.path):
             return
+        self._mtime = self._stat()
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
+            with open(self.path, "r", encoding="utf-8-sig") as f:
                 d = json.load(f)
             if not isinstance(d, dict):
                 raise ValueError("raiz não é objeto")
@@ -185,13 +206,30 @@ class Dictionary:
             data["ignored_suggestions"] = self.ignored
         return data
 
+    def _merge_disk(self):
+        """Une ao estado em memória o que existe só no disco (nunca remove nada do que está em memória)."""
+        mine = (self.terms, self.rows, self.ignored, self.extra, self._mtime)
+        self.load()
+        d_terms, d_rows, d_ign, d_extra = self.terms, self.rows, self.ignored, self.extra
+        self.terms, self.rows, self.ignored, self.extra = mine[0], mine[1], mine[2], mine[3]
+        have = {_fold(t) for t in self.terms}
+        self.terms += [t for t in d_terms if _fold(t) not in have]
+        keys = {_row_key(r) for r in self.rows}
+        self.rows += [r for r in d_rows if _row_key(r) not in keys]
+        self.ignored += [p for p in d_ign if p not in self.ignored]
+        for k, v in d_extra.items():
+            self.extra.setdefault(k, v)
+
     def save(self):
         with self.lock:
+            if self._stat() != self._mtime:
+                self._merge_disk()
             data = self._to_json()
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.path)
+            self._mtime = self._stat()
 
     # ---- API para a tela -----------------------------------------------------
     def get_rows(self):
@@ -212,7 +250,52 @@ class Dictionary:
                                   _clean_list(r.get("except_after", [])), r.get("enabled", True),
                                   bool(r.get("legacy")), r.get("extra")))
         with self.lock:
+            self._refresh()
             self.rows = clean
+            self.save()
+
+    def apply_changes(self, added=(), edited=(), removed=()):
+        """Aplica só o que o usuário mudou na tela sobre o estado ATUAL (inclui o que a voz aprendeu depois
+        de a tela abrir). edited = [(linha_original, linha_nova)]; removed = [linha_original]."""
+        def clean(r):
+            right = str(r.get("right", "")).strip()[:60]
+            variants = _clean_list(r.get("variants", []))
+            if not right or not variants:
+                return None
+            return _new_row(right, variants, _clean_list(r.get("except_before", [])),
+                            _clean_list(r.get("except_after", [])), r.get("enabled", True),
+                            bool(r.get("legacy")), r.get("extra"))
+        with self.lock:
+            self._refresh()
+            for old in removed:
+                k = _row_key(old)
+                self.rows = [r for r in self.rows if _row_key(r) != k]
+            for old, new in edited:
+                new = clean(new)
+                k = _row_key(old)
+                idx = next((i for i, r in enumerate(self.rows) if _row_key(r) == k), None)
+                if new is None:
+                    if idx is not None:
+                        del self.rows[idx]
+                    continue
+                if idx is None:
+                    self.rows.append(new)
+                    continue
+                # variações que a voz acrescentou depois do retrato sobrevivem à edição
+                seen = {_fold(v) for v in old.get("variants", [])}
+                new["variants"] = _clean_list(new["variants"] + [v for v in self.rows[idx]["variants"]
+                                                                if _fold(v) not in seen])
+                self.rows[idx] = new
+            for new in added:
+                new = clean(new)
+                if new is None:
+                    continue
+                same = next((r for r in self.rows if not new["legacy"] and not r["legacy"]
+                             and _fold(r["right"]) == _fold(new["right"])), None)
+                if same is not None:
+                    same["variants"] = _clean_list(same["variants"] + new["variants"])
+                else:
+                    self.rows.append(new)
             self.save()
 
     def add_variant(self, right, variant, except_before=(), except_after=()):
@@ -221,6 +304,9 @@ class Dictionary:
         if not right or not variant or variant == right:
             return None
         with self.lock:
+            self._refresh()
+            if self.is_disabled(right):
+                return None
             fv = _fold(variant)
             for r in self.rows:  # variação não pode ficar duplicada em outra entrada
                 if _fold(r["right"]) != _fold(right) and fv in {_fold(v) for v in r["variants"]}:
@@ -237,12 +323,18 @@ class Dictionary:
             self.save()
             return row
 
+    def is_disabled(self, right):
+        """True se a palavra certa já existe numa entrada DESATIVADA (não acrescentamos nada nela sozinhos)."""
+        with self.lock:
+            return any(not r["enabled"] and _fold(r["right"]) == _fold(right) for r in self.rows)
+
     def is_ignored(self, wrong, right):
         with self.lock:
             return any(_fold(a) == _fold(wrong) and _fold(b) == _fold(right) for a, b in self.ignored)
 
     def ignore_suggestion(self, wrong, right):
         with self.lock:
+            self._refresh()
             if not self.is_ignored(wrong, right):
                 self.ignored.append([wrong.strip(), right.strip()])
                 self.save()
@@ -258,6 +350,7 @@ class Dictionary:
     def add_term(self, term):
         term = term.strip()[:60]
         with self.lock:
+            self._refresh()
             if term and _fold(term) not in {_fold(t) for t in self.terms}:
                 self.terms.append(term)
                 self.save()
@@ -268,6 +361,9 @@ class Dictionary:
         if not wrong or not right or _fold(wrong) == _fold(right) and wrong == right:
             return False
         with self.lock:
+            self._refresh()
+            if self.is_disabled(right):
+                return False
             fw = _fold(wrong)
             for r in self.rows:
                 r["variants"] = [v for v in r["variants"] if _fold(v) != fw]
@@ -286,7 +382,11 @@ class Dictionary:
         """Comando de voz. Retorna mensagem (e não digita) ou None se for fala normal."""
         m = _LEARN.match(text)
         if m and len(text) < 120:
-            return (f"Aprendido: {m[1]} → {m[2]}" if self.add_correction(m[1], m[2]) else None)
+            if self.add_correction(m[1], m[2]):
+                return f"Aprendido: {m[1]} → {m[2]}"
+            if self.is_disabled(m[2]):
+                return f"'{m[2].strip()}' está desativada no Auto spelling: reative lá para aprender"
+            return None
         m = _ADD.match(text)
         if m and len(text) < 120:
             self.add_term(m[1])
@@ -303,6 +403,7 @@ class Dictionary:
 
     def _run(self, text):
         with self.lock:
+            self._refresh()
             rows = self.get_rows()
             terms = list(self.terms)
         changes = []
