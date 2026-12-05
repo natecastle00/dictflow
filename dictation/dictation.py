@@ -24,6 +24,7 @@ from live import LiveTranscriber
 from dictionary import Dictionary
 from spelling_ui import SpellingWindow, CorrectionWindow
 from polish import polish, enabled as polish_enabled
+from autolearn import AutoLearner, UIAFieldReader, DEFAULT_EXCLUDE_APPS
 import updater
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radar"))
 try:
@@ -67,7 +68,10 @@ def load_config():
         "min_duration_sec": 0.3,
         "max_duration_sec": 180.0,
         "hud_duration_sec": 4.5,
-        "env_file_path": ""
+        "env_file_path": "",
+        "correct_hotkey": "ctrl+shift+f9",
+        "auto_learn": True,
+        "autolearn_exclude_apps": list(DEFAULT_EXCLUDE_APPS),
     }
     if os.path.exists(CONFIG_PATH):
         try:
@@ -80,6 +84,10 @@ def load_config():
 
 config = load_config()
 dictionary = Dictionary(DICT_PATH, fuzzy=config.get("dictionary_fuzzy", True))
+
+def plat_hwnd():
+    return plat.foreground_hwnd() if hasattr(plat, "foreground_hwnd") else 0
+
 
 def safe_command(text):
     """Comando de voz do dicionário; falha ao gravar o arquivo (permissão, disco) não derruba o ditado."""
@@ -456,6 +464,40 @@ class DictFlowApp:
         self.live_typed = []
         self.live_error = False
         self.typer = plat.Typer(lambda: self.hook.held_modifiers() if self.hook else [])
+        self.autolearn = None
+        self.last_learn_token = None
+        if sys.platform == "win32" and config.get("auto_learn", True):
+            from platform_support import win as winsup
+            self.autolearn = AutoLearner(
+                UIAFieldReader(), dictionary,
+                get_last_input=lambda: self.hook.last_user_input if self.hook else 0.0,
+                get_foreground=winsup.foreground_hwnd, get_pid=winsup.pid_of_hwnd,
+                exclude_apps=config.get("autolearn_exclude_apps", DEFAULT_EXCLUDE_APPS),
+                on_learned=self._on_learned, on_confirm_needed=self._on_confirm_needed)
+            self.autolearn.start()
+
+    def _autolearn_notify(self, text):
+        """Avisa o aprendizado automático de que um texto foi digitado/colado no app em foco."""
+        if self.autolearn:
+            self.autolearn.on_dictated(text, getattr(self, "fg_app", ""), plat_hwnd())
+
+    # Toast PROVISÓRIO (hud.show_result); o toast final, sem roubar foco, vem na etapa de UI.
+    def _on_learned(self, wrong, right, token):
+        self.last_learn_token = token
+        self.root.after(0, lambda: self.hud.show_result(f"{wrong} → {right}", "🧠 APRENDI (desfazer: bandeja)"))
+
+    def _on_confirm_needed(self, wrong, right):
+        self.root.after(0, lambda: self.hud.show_result(f"{wrong} → {right} é palavra comum: não aprendi. Use ✏️ Corrigir última fala",
+                                                        "🧠 CONFIRMAR"))
+
+    def undo_last_learned(self, icon=None, item=None):
+        tok, self.last_learn_token = self.last_learn_token, None
+        if tok and dictionary.undo_learned(tok):
+            dictionary.ignore_suggestion(tok["wrong"], tok["right"])  # não reaprende o que você desfez
+            msg = f"Desfeito: {tok['wrong']} → {tok['right']}"
+        else:
+            msg = "Nada para desfazer"
+        self.root.after(0, lambda: self.hud.show_result(msg, "↩ DESFEITO"))
 
     def audio_callback(self, indata, frames_count, time_info, status):
         if self.is_recording:
@@ -680,6 +722,7 @@ class DictFlowApp:
             except Exception:
                 pass
         self.root.after(0, lambda: self.hud.show_result(text, "✅ DIGITADO (copiado também)"))
+        self._autolearn_notify(text)
         preview = (text[:45] + "...") if len(text) > 45 else text
         self.update_tray_state("idle", f"Última: {preview}")
 
@@ -783,6 +826,7 @@ class DictFlowApp:
             if config.get("auto_paste", True):
                 time.sleep(0.12)
                 plat.paste()
+                self._autolearn_notify(transcript)
 
             preview = (transcript[:45] + "...") if len(transcript) > 45 else transcript
             self.update_tray_state("idle", f"Última: {preview}")
@@ -867,6 +911,8 @@ class DictFlowApp:
             self._stop_recording_internal()
         if self.hook:
             self.hook.stop_event.set()
+        if self.autolearn:
+            self.autolearn.stop()
         if self.tray_icon:
             self.tray_icon.stop()
         self.root.after(0, self.root.destroy)
@@ -878,7 +924,8 @@ class DictFlowApp:
         # Inicia Gancho de Baixo Nível
         extra = {}
         if sys.platform == "win32":  # macOS: Corrigir última fala só pelo menu
-            extra = {"on_correct": self.on_correct_hotkey, "correct_hotkey": config.get("correct_hotkey", "f9")}
+            extra = {"on_correct": self.on_correct_hotkey, "correct_hotkey": config.get("correct_hotkey", "ctrl+shift+f9"),
+                     "on_user_key": self.autolearn.on_user_key if self.autolearn else None}
         self.hook = plat.Hotkeys(
             on_press_both=self.on_press_both,
             on_release_both=self.on_release_both,
@@ -896,6 +943,7 @@ class DictFlowApp:
             pystray.MenuItem("⬆️ Atualizar DictFlow", lambda icon, item: threading.Thread(target=self._update_worker, args=(True,), daemon=True).start()),
             pystray.MenuItem("🔤 Auto spelling (trocas de palavras)", self.open_spelling),
             pystray.MenuItem("✏️ Corrigir última fala", self.open_correction),
+            pystray.MenuItem("↩ Desfazer último aprendizado", self.undo_last_learned),
             pystray.MenuItem("📖 Abrir dictionary.json", self.open_dictionary),
             pystray.MenuItem("⚙️ Configurações (config.json)", self.open_config),
             pystray.Menu.SEPARATOR,

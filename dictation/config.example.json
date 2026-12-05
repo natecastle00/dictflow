@@ -1,7 +1,7 @@
 {
   "hotkey": "ctrl+win",
   "secondary_hotkey": "f8",
-  "correct_hotkey": "f9",
+  "correct_hotkey": "ctrl+shift+f9",
   "model": "nova-3",
   "language": "pt-BR",
   "smart_format": true,
@@ -22,5 +22,11 @@
   "polish_model": "gemini-flash-lite-latest",
   "polish_timeout_sec": 5,
   "polish_min_words": 8,
-  "auto_update": true
+  "auto_update": true,
+  "auto_learn": true,
+  "autolearn_exclude_apps": [
+    "keepass",
+    "bitwarden",
+    "1password"
+  ]
 }
