@@ -77,12 +77,35 @@ Principais opções do `config.json`: `hotkey`, `secondary_hotkey`, `model`, `la
 
 ## Dicionário e autocorreção (DictFlow)
 
-Inspirado no dicionário do Wispr Flow. Arquivo `dictation/dictionary.json` (copie de `dictionary.example.json`; menu da bandeja → Dicionário):
+Inspirado no dicionário do Wispr Flow. Arquivo `dictation/dictionary.json` (copie de `dictionary.example.json`):
 
 - `terms`: vão ao Deepgram como `keyterm` (nova-3), o que evita o erro antes de ele acontecer.
-- `corrections`: regras `errado → certo`, palavra inteira, sem diferenciar maiúsculas/acentos; frase mais longa vence.
-- Fuzzy fonético: palavras parecidas com um termo (ex.: "Geve" → "Jev") são trocadas sozinhas. Desligue com `"dictionary_fuzzy": false` no `config.json`.
+- `corrections`: trocas `variação → palavra certa`, palavra inteira, sem diferenciar maiúsculas/acentos; frase mais longa vence.
+- Fuzzy fonético: palavras parecidas com um termo (ex.: "Geve" → "Jev") são trocadas sozinhas. Desligue com `"dictionary_fuzzy": false` no `config.json`. Palavras de exceção e variações desativadas nunca são mexidas pelo fuzzy.
 - Aprender falando: diga **"aprende Geve para Jev"** ou **"adiciona Kanban ao dicionário"**. O comando não é digitado; vira regra na hora.
+
+### Auto spelling (tela de trocas)
+
+Menu da bandeja → **🔤 Auto spelling (trocas de palavras)**. Tabela com Palavra correta, Variações, "Não trocar quando" e Ativo; botões Adicionar, Editar, Excluir e Salvar (já vale no app, sem reiniciar). A caixa **Testar** mostra antes → depois ao vivo, sem gravar. Variação que é palavra comum ("new", "triste") gera aviso: preencha as exceções. O item **📖 Abrir dictionary.json** abre o arquivo cru.
+
+Formato novo (o antigo `{"errado": "Certo"}` continua valendo e fica como está até você editar a entrada):
+
+```json
+"Neo": {
+  "variants": ["New", "Néo"],
+  "except_before": ["a", "brand"],
+  "except_after": ["york", "balance"],
+  "enabled": true
+}
+```
+
+- `except_before` / `except_after`: a palavra imediatamente antes/depois da variação que impede a troca ("New York" e "a new feature" ficam como estão). Vírgula não separa; ponto final, `?`, `!`, `;` e `:` separam.
+- Na dúvida entre verbo e adjetivo, não troca: com "Triste" → "Trinity", "estou muito triste" e "manda pra Triste" ficam intactos; "fala com a Triste" vira "Trinity".
+- Para cadastrar Neo e Trinity no seu dicionário: `cd dictation && python migrate_seed.py` (idempotente, só acrescenta, cria `dictionary.json.bak`).
+
+### Corrigir última fala (F9)
+
+Atalho **F9** (config `correct_hotkey`; no macOS só pelo menu **✏️ Corrigir última fala**) abre o último texto ditado para edição. **Enter** confirma, **Esc** cancela. O DictFlow compara palavra a palavra e, para cada troca de até 3 palavras (ignorando maiúscula, acento, pontuação e plural simples), pergunta: **Salvar** (vira variação da palavra corrigida; se for palavra comum, abre a edição de exceções), **Não** ou **Nunca sugerir** (grava em `ignored_suggestions`). Nada é salvo sem clique.
 
 ### Formatação automática (pontuação e listas)
 
@@ -94,7 +117,7 @@ Com `GEMINI_API_KEY` no `.env`, o texto final passa por um modelo Gemini antes d
 - A pontuação vem do contexto do texto, não do tom de voz. Opções no `config.json`: `polish`, `polish_model`, `polish_timeout_sec`, `polish_min_words`.
 - O texto das falas vai para a API do Google. Desligue com `"polish": false`.
 
-Teste: `cd dictation && python test_dictionary.py`.
+Testes: `cd dictation && python test_dictionary.py && python test_updater.py && python test_spelling.py`.
 
 ## Radar
 
