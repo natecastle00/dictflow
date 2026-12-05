@@ -2,7 +2,8 @@
 import sys
 
 if sys.platform == "win32":
-    from .win import HOTKEY_LABEL, Hotkeys, Typer, foreground_hwnd, foreground_info, open_file, paste, setup_env
+    from .win import (HOTKEY_LABEL, Hotkeys, Typer, foreground_hwnd, foreground_info, open_file, parse_hotkey, paste,
+                      probe_hotkey, setup_env)
 elif sys.platform == "darwin":
     from .mac import HOTKEY_LABEL, Hotkeys, Typer, foreground_info, open_file, paste, setup_env
 else:

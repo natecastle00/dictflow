@@ -22,7 +22,8 @@ from PIL import Image, ImageDraw
 import tkinter as tk
 from live import LiveTranscriber
 from dictionary import Dictionary
-from spelling_ui import SpellingWindow, CorrectionWindow
+from spelling_ui import SpellingWindow, CorrectionWindow, write_config_keys
+from toast_ui import Toast
 from polish import polish, enabled as polish_enabled
 from autolearn import AutoLearner, UIAFieldReader, DEFAULT_EXCLUDE_APPS
 import updater
@@ -430,13 +431,60 @@ def create_tray_image(state="idle"):
     draw.line((26, 48, 38, 48), fill=(255, 255, 255, 255), width=2)
     return image
 
+class AppSettings:
+    """Ponte entre a tela Auto spelling e o app em execução (config.json + atalho ao vivo + aprendizado)."""
+    supports_hotkey = sys.platform == "win32"
+
+    def __init__(self, app):
+        self.app = app
+
+    def get_auto_learn(self):
+        return bool(config.get("auto_learn", True))
+
+    def set_auto_learn(self, value):
+        value = bool(value)
+        write_config_keys(CONFIG_PATH, {"auto_learn": value})  # só esta chave; o resto do config fica
+        config["auto_learn"] = value
+        if self.app.autolearn:
+            self.app.autolearn.enabled = value
+
+    def get_hotkey(self):
+        return config.get("correct_hotkey", "ctrl+shift+f9")
+
+    def check_hotkey(self, text):
+        """'ok', 'busy' (outro programa usa) ou 'invalid'."""
+        if not self.supports_hotkey:
+            return "invalid"
+        status = plat.probe_hotkey(text)
+        return "ok" if status == "free" else status
+
+    def set_hotkey(self, text):
+        if not self.supports_hotkey or plat.parse_hotkey(text) is None:
+            return False
+        write_config_keys(CONFIG_PATH, {"correct_hotkey": text})
+        config["correct_hotkey"] = text
+        if self.app.hook:
+            self.app.hook.set_correct_hotkey(text)
+        return True
+
+    def suspend_hotkey(self):
+        """Enquanto a tela captura o novo atalho, o gancho não pode engolir a combinação."""
+        if self.app.hook:
+            self.app.hook.set_correct_hotkey("off")
+
+    def resume_hotkey(self):
+        if self.app.hook:
+            self.app.hook.set_correct_hotkey(self.get_hotkey())
+
+
 # Core Controller
 class DictFlowApp:
     def __init__(self, tk_root):
         self.root = tk_root
         self.hud = DictationHUD(self.root)
         self.history_win = HistoryWindow(self.root)
-        self.spelling_win = SpellingWindow(self.root, dictionary)
+        self.toast = Toast(self.root)
+        self.spelling_win = SpellingWindow(self.root, dictionary, settings=AppSettings(self))
         self.last_dictated = ""
         self.last_correct_time = 0
         self.correct_win = CorrectionWindow(self.root, dictionary, lambda: self.last_dictated)
@@ -466,14 +514,15 @@ class DictFlowApp:
         self.typer = plat.Typer(lambda: self.hook.held_modifiers() if self.hook else [])
         self.autolearn = None
         self.last_learn_token = None
-        if sys.platform == "win32" and config.get("auto_learn", True):
+        if sys.platform == "win32":  # sempre criado; o interruptor da tela só liga/desliga (enabled)
             from platform_support import win as winsup
             self.autolearn = AutoLearner(
                 UIAFieldReader(), dictionary,
                 get_last_input=lambda: self.hook.last_user_input if self.hook else 0.0,
                 get_foreground=winsup.foreground_hwnd, get_pid=winsup.pid_of_hwnd,
                 exclude_apps=config.get("autolearn_exclude_apps", DEFAULT_EXCLUDE_APPS),
-                on_learned=self._on_learned, on_confirm_needed=self._on_confirm_needed)
+                on_learned=self._on_learned, on_confirm_needed=self._on_confirm_needed,
+                enabled=bool(config.get("auto_learn", True)))
             self.autolearn.start()
 
     def _autolearn_notify(self, text):
@@ -481,14 +530,35 @@ class DictFlowApp:
         if self.autolearn:
             self.autolearn.on_dictated(text, getattr(self, "fg_app", ""), plat_hwnd())
 
-    # Toast PROVISÓRIO (hud.show_result); o toast final, sem roubar foco, vem na etapa de UI.
+    # Avisos sem roubar foco (toast_ui). Chamados pelo thread do autolearn: tudo vai para o thread do Tk.
     def _on_learned(self, wrong, right, token):
         self.last_learn_token = token
-        self.root.after(0, lambda: self.hud.show_result(f"{wrong} → {right}", "🧠 APRENDI (desfazer: bandeja)"))
+        self.root.after(0, lambda: self._toast_learned(wrong, right, token))
+
+    def _toast_learned(self, wrong, right, token):
+        self.toast.show_learned(wrong, right, on_undo=lambda: self._undo_token(token),
+                                on_never=lambda: self._never_token(token))
+
+    def _undo_token(self, token):
+        if dictionary.undo_learned(token):
+            dictionary.ignore_suggestion(token["wrong"], token["right"])  # não reaprende o que você desfez
+            if self.last_learn_token is token:
+                self.last_learn_token = None
+
+    def _never_token(self, token):
+        self._undo_token(token)  # "Nunca": desfaz e silencia o par
 
     def _on_confirm_needed(self, wrong, right):
-        self.root.after(0, lambda: self.hud.show_result(f"{wrong} → {right} é palavra comum: não aprendi. Use ✏️ Corrigir última fala",
-                                                        "🧠 CONFIRMAR"))
+        self.root.after(0, lambda: self.toast.show_confirm(
+            wrong, right, on_yes=lambda: self._confirm_yes(wrong, right),
+            on_no=lambda: dictionary.ignore_suggestion(wrong, right)))
+
+    def _confirm_yes(self, wrong, right):
+        token = dictionary.add_learned(wrong, right)
+        if token is not None:
+            logger.info("aprendido %s → %s", wrong, right)
+            self.last_learn_token = token
+            self._toast_learned(wrong, right, token)
 
     def undo_last_learned(self, icon=None, item=None):
         tok, self.last_learn_token = self.last_learn_token, None
