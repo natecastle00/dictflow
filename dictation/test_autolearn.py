@@ -59,7 +59,8 @@ if WIN:
                 "ctrl+win+f9", "win+f9", "win", "ctrl+win",          # Win é a gravação
                 "f8", "ctrl+f8", "ctrl+shift+f8",                    # F8 alterna a gravação
                 "alt+k", "ctrl+alt+k",                               # AltGr do ABNT2
-                "k", "shift+k"):                                     # letra sem Ctrl digitaria o texto
+                "k", "shift+k",
+                "alt+f4", "ctrl+alt+f4", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+a", "ctrl+shift+z"):                                     # letra sem Ctrl digitaria o texto
         assert pk(bad) is None, bad
     spec = pk("ctrl+shift+f9")
     hm = win.hotkey_matches

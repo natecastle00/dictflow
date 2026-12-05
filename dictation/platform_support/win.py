@@ -158,7 +158,7 @@ def parse_hotkey(text):
     """'ctrl+shift+f9' -> (frozenset({'ctrl','shift'}), 0x78); inválido, '' ou 'off' -> None.
 
     Aceita "[ctrl+][shift+][alt+]tecla" (tecla = F1-F24, letra, ScrollLock, Insert ou Pause); 'f9' sozinho vale.
-    Recusa: Win (Ctrl+Win é a gravação), F8 (alterna a gravação) e Alt+letra / Ctrl+Alt+letra (AltGr do ABNT2).
+    Recusa: Win (Ctrl+Win é a gravação), F8 (alterna a gravação), Alt+F4, Ctrl+C/V/X/Z/A e Alt+letra / Ctrl+Alt+letra (AltGr do ABNT2).
     Letra sozinha ou só com Shift também é recusada: digitaria o texto.
     """
     parts = [p.strip() for p in (text or "").strip().lower().split("+")]
@@ -180,6 +180,10 @@ def parse_hotkey(text):
     if vk is None or vk == VK_F8:
         return None
     if letter and ("ctrl" not in mods or "alt" in mods):
+        return None
+    if vk == 0x73 and "alt" in mods:                       # Alt+F4 fecha a janela
+        return None
+    if letter and "ctrl" in mods and key in "cvxza":       # Ctrl+C/V/X/Z/A são de todo app
         return None
     return frozenset(mods), vk
 
@@ -291,7 +295,7 @@ class Hotkeys:
                 logger.info("correct_hotkey desligado.")
             else:
                 logger.warning("correct_hotkey inválido (%r): use [ctrl+][shift+][alt+]F1-F24/letra/ScrollLock/Insert/Pause "
-                               "(sem Win, sem F8, sem Alt+letra), \"\" ou \"off\". Atalho desligado.", text)
+                               "(sem Win, sem F8, sem Alt+letra, sem Alt+F4, sem Ctrl+C/V/X/Z/A), \"\" ou \"off\". Atalho desligado.", text)
         return spec is not None
 
     def held_modifiers(self):

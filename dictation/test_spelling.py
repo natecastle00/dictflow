@@ -353,9 +353,17 @@ else:
     tt.show_confirm("new", "Neo", on_yes=lambda: clicks.append("yes"), on_no=lambda: clicks.append("no"))
     assert tt.title.cget("text").startswith("Posso aprender?") and [b.cget("text") for b in tt.buttons.winfo_children()] == ["Sim", "Não"]
     assert tt.sub.winfo_reqwidth() + tt.buttons.winfo_reqwidth() <= toast_ui.WIDTH - 28 and tt.title.winfo_reqwidth() <= toast_ui.WIDTH - 28
+    assert tt.sub.cget("text") == "Vai valer em qualquer frase."
     tt.show_learned("a", "b")                                     # aviso novo substitui o anterior (sem 'no' de timeout)
     assert tt.title.cget("text") == "Aprendi: a → b" and clicks == ["undo"]
     tt.hide(); assert not tt.visible()
+    toast_ui.CONFIRM_MS = 20                                      # sem clique: expira sem chamar 'Não' (nada gravado)
+    tt.show_confirm("new", "Neo", on_yes=lambda: clicks.append("yes"), on_no=lambda: clicks.append("no"))
+    import time
+    t0 = time.time()
+    while tt.visible() and time.time() - t0 < 2:
+        root.update(); time.sleep(0.01)
+    assert not tt.visible() and clicks == ["undo"], clicks
     tt.window.destroy()
     cw = spelling_ui.CorrectionWindow(root, dt, lambda: "o triste falou")
     cw.show(visible=False)

@@ -131,11 +131,11 @@ class Toast:
         self._present(f"Aprendi: {_short(wrong)} → {_short(right)}", "Vale a partir do próximo ditado.",
                       [("Desfazer", on_undo), ("Nunca", on_never)], LEARNED_MS)
 
-    def show_confirm(self, wrong, right, on_yes=None, on_no=None):
-        """Palavra comum: sem clique em 12 s conta como 'não' (nada é aprendido)."""
+    def show_confirm(self, wrong, right, on_yes=None, on_no=None, on_timeout=None):
+        """Palavra comum: sem clique em 12 s = 'ignorar agora' (on_timeout, sem gravar exceção); só o 'Não' silencia."""
         self._present(f"Posso aprender? {_short(wrong, 12)} → {_short(right, 12)}",
-                      "É uma palavra comum.",
-                      [("Sim", on_yes), ("Não", on_no)], CONFIRM_MS, on_timeout=on_no)
+                      "Vai valer em qualquer frase.",
+                      [("Sim", on_yes), ("Não", on_no)], CONFIRM_MS, on_timeout=on_timeout)
 
     def hide(self):
         if self.timer is not None:
