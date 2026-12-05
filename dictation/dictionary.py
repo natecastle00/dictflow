@@ -323,6 +323,72 @@ class Dictionary:
             self.save()
             return row
 
+    def add_learned(self, wrong, right):
+        """Aprendizado automático: 'wrong' vira variação de 'right' (cria a entrada ou acrescenta à existente).
+
+        Retorna um token (dict) para undo_learned, ou None se nada foi feito: par inválido, entrada de 'right'
+        desativada, 'wrong' já é variação dessa palavra, 'wrong' pertence a entrada desativada ou o par foi silenciado.
+        """
+        wrong, right = wrong.strip()[:60], right.strip()[:60]
+        if not wrong or not right or wrong == right or _fold(wrong) == _fold(right):
+            return None
+        fw = _fold(wrong)
+        with self.lock:
+            self._refresh()
+            if self.is_disabled(right) or self.is_ignored(wrong, right):
+                return None
+            for r in self.rows:
+                has = fw in {_fold(v) for v in r["variants"]}
+                if not has:
+                    continue
+                if _fold(r["right"]) == _fold(right) or not r["enabled"]:
+                    return None  # já é variação dela (ou de uma entrada que o Nate desativou)
+            displaced = []
+            for r in self.rows:  # variação não fica em duas entradas: guarda de onde saiu para o undo
+                if fw in {_fold(v) for v in r["variants"]}:
+                    displaced.append({"right": r["right"], "legacy": r["legacy"],
+                                      "variant": next(v for v in r["variants"] if _fold(v) == fw)})
+                    r["variants"] = [v for v in r["variants"] if _fold(v) != fw]
+            self.rows = [r for r in self.rows if r["variants"]]
+            row = next((r for r in self.rows if not r["legacy"] and _fold(r["right"]) == _fold(right)), None)
+            created = row is None
+            if created:
+                row = _new_row(right, [], legacy=False)
+                self.rows.append(row)
+            row["variants"].append(wrong)
+            self.save()
+            return {"wrong": wrong, "right": row["right"], "created_row": created, "displaced": displaced}
+
+    def undo_learned(self, token):
+        """Desfaz só o que add_learned fez com esse token (o resto do dicionário fica). False se já estava desfeito."""
+        if not isinstance(token, dict) or "wrong" not in token:
+            return False
+        fw, fr = _fold(token["wrong"]), _fold(token["right"])
+        changed = False
+        with self.lock:
+            self._refresh()
+            row = next((r for r in self.rows if not r["legacy"] and _fold(r["right"]) == fr
+                        and fw in {_fold(v) for v in r["variants"]}), None)
+            if row is not None:
+                row["variants"] = [v for v in row["variants"] if _fold(v) != fw]
+                changed = True
+                if not row["variants"] and token.get("created_row") and not row["except_before"]                         and not row["except_after"] and not row["extra"]:
+                    self.rows.remove(row)
+            else:
+                return False  # nada para desfazer: não restaura "deslocados" por cima de edição posterior
+            for d in token.get("displaced", []):
+                fd = _fold(d["right"])
+                dest = next((r for r in self.rows if _fold(r["right"]) == fd and r["legacy"] == d["legacy"]
+                             and (not d["legacy"] or r["variants"][:1] == [d["variant"]])), None)
+                if dest is None:
+                    self.rows.append(_new_row(d["right"], [d["variant"]], legacy=d["legacy"]))
+                elif _fold(d["variant"]) not in {_fold(v) for v in dest["variants"]}:
+                    dest["variants"].append(d["variant"])
+            self.rows = [r for r in self.rows if r["variants"]]
+            if changed:
+                self.save()
+        return changed
+
     def is_disabled(self, right):
         """True se a palavra certa já existe numa entrada DESATIVADA (não acrescentamos nada nela sozinhos)."""
         with self.lock:
