@@ -5,9 +5,10 @@ Paleta simples: creme, branco e preto. Sempre abertas pelo thread do Tk (root.af
 import json
 import os
 import tkinter as tk
-from tkinter import messagebox, ttk
+import tkinter.font as tkfont
+from tkinter import filedialog, messagebox, ttk
 
-from dictionary import is_common, split_csv, suggest
+from dictionary import is_common, row_origin, split_csv, suggest
 
 CREAM, WHITE, INK, MUTED = "#F5EFE0", "#FFFFFF", "#141414", "#6B6558"
 BORDER, ZEBRA, SOFT, INK_HOVER = "#DDD5C2", "#FBF8F0", "#EDE5D0", "#2E2E2E"
@@ -82,30 +83,128 @@ def _style(win):
                  darkcolor=WHITE, padding=(2, 4))
     st.map("Spell.TCheckbutton", background=[("active", WHITE)], indicatorbackground=[("selected", INK)],
            indicatorforeground=[("selected", CREAM)])
+    st.configure("Cream.TCheckbutton", background=CREAM, foreground=INK, font=(FONT, 10), focuscolor=CREAM,
+                 indicatorbackground=WHITE, indicatorforeground=INK, bordercolor=INK, lightcolor=CREAM,
+                 darkcolor=CREAM, padding=(2, 4))
+    st.map("Cream.TCheckbutton", background=[("active", CREAM)], indicatorbackground=[("selected", INK)],
+           indicatorforeground=[("selected", CREAM)])
     st.configure("Spell.Vertical.TScrollbar", background=BORDER, troughcolor=WHITE, bordercolor=WHITE,
                  arrowcolor=INK, lightcolor=BORDER, darkcolor=BORDER, relief="flat", arrowsize=12)
 
 
+def _rounded(cv, x1, y1, x2, y2, r, **kw):
+    """Retângulo de cantos arredondados no Canvas (polígono suavizado)."""
+    r = max(0, min(r, (x2 - x1) // 2, (y2 - y1) // 2))
+    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+           x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+    return cv.create_polygon(pts, smooth=True, **kw)
+
+
+def _bg_of(widget):
+    try:
+        return widget.cget("bg")
+    except tk.TclError:
+        return CREAM
+
+
+class RoundButton(tk.Canvas):
+    """Botão de cantos arredondados. Primário: preto cheio. Secundário: branco com moldura preta fina."""
+
+    def __init__(self, parent, text, command, primary=False, radius=11, padx=18, pady=8, size=10):
+        self._font = tkfont.Font(family=FONT, size=size, weight="bold" if primary else "normal")
+        self.primary, self.radius, self._text, self._command = primary, radius, text, command
+        self._state, self._hover = "normal", False
+        w = self._font.measure(text) + 2 * padx
+        h = self._font.metrics("linespace") + 2 * pady
+        super().__init__(parent, width=w, height=h, bg=_bg_of(parent), highlightthickness=0, bd=0, cursor="hand2")
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<ButtonRelease-1>", self._release)
+        self._draw()
+
+    def _set_hover(self, v):
+        self._hover = v
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        off = self._state != "normal"
+        if self.primary:
+            fill, fg, line = (MUTED if off else (INK_HOVER if self._hover else INK)), CREAM, ""
+        else:
+            fill, fg, line = (SOFT if self._hover and not off else WHITE), (MUTED if off else INK), (BORDER if off else INK)
+        w, h = int(self.cget("width")), int(self.cget("height"))
+        _rounded(self, 1, 1, w - 1, h - 1, self.radius, fill=fill, outline=line, width=1 if line else 0)
+        self.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
+        self.config(cursor="arrow" if off else "hand2")
+
+    def _release(self, e):
+        if self._state == "normal" and 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height():
+            self._command()
+
+    def invoke(self):
+        if self._state == "normal":
+            self._command()
+
+    def configure(self, cnf=None, **kw):
+        if cnf is None and not kw:
+            return super().configure()
+        kw = {**(cnf or {}), **kw}
+        redraw = False
+        if "state" in kw:
+            self._state, redraw = str(kw.pop("state")), True
+        if "text" in kw:
+            self._text, redraw = kw.pop("text"), True
+        if "command" in kw:
+            self._command = kw.pop("command")
+        if kw:
+            super().configure(**kw)
+        if redraw:
+            self._draw()
+
+    config = configure
+
+    def cget(self, key):
+        if key == "state":
+            return self._state
+        if key == "text":
+            return self._text
+        return super().cget(key)
+
+
+class RoundPanel(tk.Canvas):
+    """Painel de cantos arredondados com um quadro (.body) dentro. auto=True: a altura segue o conteúdo."""
+
+    def __init__(self, parent, fill=WHITE, radius=18, pad=8, border=None, auto=False):
+        super().__init__(parent, bg=_bg_of(parent), highlightthickness=0, bd=0)
+        self.fill, self.radius, self.pad, self.border, self.auto = fill, radius, pad, border, auto
+        self.body = tk.Frame(self, bg=fill)
+        self._win = self.create_window(pad, pad, anchor="nw", window=self.body)
+        self.bind("<Configure>", self._layout)
+        if auto:
+            self.body.bind("<Configure>", lambda e: self.config(height=e.height + 2 * pad))
+
+    def _layout(self, e):
+        w, h = e.width, e.height
+        self.delete("shape")
+        _rounded(self, 1, 1, w - 1, h - 1, self.radius, fill=self.fill, outline=self.border or self.fill,
+                 width=1, tags="shape")
+        self.tag_lower("shape")
+        if self.auto:  # altura natural do conteúdo (o canvas é que acompanha o quadro)
+            self.itemconfigure(self._win, width=max(1, w - 2 * self.pad))
+        else:
+            self.itemconfigure(self._win, width=max(1, w - 2 * self.pad), height=max(1, h - 2 * self.pad))
+
+
 def _btn(parent, text, command, primary=False):
-    """Botão plano. O secundário ganha moldura preta de 1 px (quadro externo); o primário é preto cheio."""
-    base, hover = (INK, INK_HOVER) if primary else (WHITE, SOFT)
-    holder = parent if primary else tk.Frame(parent, bg=INK, padx=1, pady=1)
-    b = tk.Button(holder, text=text, command=command, font=(FONT, 10, "bold" if primary else "normal"),
-                  bg=base, fg=CREAM if primary else INK, relief="flat", bd=0, padx=16, pady=8, cursor="hand2",
-                  activebackground=hover, activeforeground=CREAM if primary else INK, highlightthickness=0)
-    b.bind("<Enter>", lambda e: b.config(bg=hover))
-    b.bind("<Leave>", lambda e: b.config(bg=base))
-    if primary:
-        return b
-    b.pack()
-    return holder
+    return RoundButton(parent, text, command, primary)
 
 
 def _card(parent, title=None):
-    """Cartão branco com borda fina. Retorna o quadro interno."""
-    outer = tk.Frame(parent, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
-    inner = tk.Frame(outer, bg=WHITE)
-    inner.pack(fill="both", expand=True, padx=16, pady=12)
+    """Cartão branco com borda fina e cantos arredondados. Retorna o quadro interno (.outer = o cartão)."""
+    outer = RoundPanel(parent, fill=WHITE, radius=14, pad=8, border=BORDER, auto=True)
+    inner = tk.Frame(outer.body, bg=WHITE)
+    inner.pack(fill="both", expand=True, padx=10, pady=6)
     if title:
         tk.Label(inner, text=title, bg=WHITE, fg=INK, font=(FONT, 10, "bold")).pack(anchor="w", pady=(0, 8))
     inner.outer = outer
@@ -200,7 +299,7 @@ class EntryForm:
             tk.Label(w, text=label, bg=CREAM, fg=INK, font=(FONT, 10, "bold")).pack(anchor="w", padx=24, pady=(8, 2))
             _entry(w, self.vars[key]).pack(fill="x", padx=24, ipady=5)
             self.vars[key].trace_add("write", lambda *_: self.check())
-        ttk.Checkbutton(w, text="Ativa", variable=self.enabled, style="Spell.TCheckbutton").pack(
+        ttk.Checkbutton(w, text="Ativa", variable=self.enabled, style="Cream.TCheckbutton").pack(
             anchor="w", padx=24, pady=(10, 0))
         self.warn = _notice(w, "", wrap=420)
         w.bind("<Escape>", lambda e: w.destroy())
@@ -312,12 +411,50 @@ class HotkeyDialog:
             self.window.destroy()
 
 
+# ---- importar -----------------------------------------------------------------------------------------------------
+_ARROWS = ("->", "→", "=>", ";", "\t")
+
+
+def parse_import(text):
+    """Texto -> (linhas novas, ignoradas). Cada linha: 'errado -> certo' (errado pode ter várias, separadas por vírgula).
+
+    Linhas vazias ou com # são puladas. Troca cuja palavra errada é comum fica de fora (trocaria sem querer).
+    """
+    rows, skipped = [], 0
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        for a in _ARROWS:
+            if a in line:
+                left, right = line.split(a, 1)
+                break
+        else:
+            skipped += 1
+            continue
+        variants, right = split_csv(left), right.strip()[:60]
+        if not variants or not right or any(is_common(v) for v in variants):
+            skipped += 1
+            continue
+        rows.append({"right": right, "variants": variants, "except_before": [], "except_after": [],
+                     "enabled": True, "legacy": False, "extra": {}})
+    return rows, skipped
+
+
 # ---- tela principal ----------------------------------------------------------------------------------------------
 class SpellingWindow:
+    TABS = (("all", "Todas"), ("auto", "Aprendidas"), ("manual", "Manuais"))
+    SORTS = (("az", "A–Z"), ("recent", "Recentes"))
+    AUTO_MARK = "✦"
+
     def __init__(self, root, dictionary, on_saved=None, settings=None):
         self.root, self.dictionary, self.on_saved, self.settings = root, dictionary, on_saved, settings
         self.window = None
         self.rows = []
+        self.tab, self.sort = "all", "az"
+        self.sel = None
+        self.shown = []
+        self.row_ui = {}
 
     def show(self, visible=True):
         if self.window is not None and self.window.winfo_exists():
@@ -326,62 +463,124 @@ class SpellingWindow:
             return
         self.dictionary.load()  # pega edições feitas à mão no arquivo
         self._load_rows()
+        self.tab, self.sel = "all", None
         self.window = w = tk.Toplevel(self.root)
-        w.title("Auto spelling - DictFlow")
+        w.title("Dicionário - DictFlow")
         w.configure(bg=CREAM)
         _style(w)
-        _center(w, 860, 640, (720, 520))
-        pad = {"padx": 24}
+        _center(w, 940, 720, (760, 560))
+        panel = RoundPanel(w, fill=WHITE, radius=22, pad=10)
+        panel.pack(fill="both", expand=True, padx=18, pady=18)
+        body = tk.Frame(panel.body, bg=WHITE)
+        body.pack(fill="both", expand=True, padx=34, pady=(24, 14))
 
-        tk.Label(w, text="Trocas automáticas de palavras", font=(FONT, 17, "bold"), bg=CREAM, fg=INK).pack(
-            anchor="w", pady=(20, 0), **pad)
-        tk.Label(w, text="Quando o ditado escrever uma palavra errada, o DictFlow troca pela certa.", bg=CREAM,
-                 fg=MUTED, font=(FONT, 10)).pack(anchor="w", pady=(2, 12), **pad)
+        head = tk.Frame(body, bg=WHITE)
+        head.pack(fill="x")
+        tk.Label(head, text="Dicionário", bg=WHITE, fg=INK, font=(FONT, 24, "bold")).pack(side="left")
+        _btn(head, "Adicionar", self.add, True).pack(side="right")
+        _btn(head, "Importar", self.import_file, True).pack(side="right", padx=(0, 10))
 
-        # rodapé primeiro: não some quando a janela fica baixa
-        foot = tk.Frame(w, bg=CREAM)
-        foot.pack(side="bottom", fill="x", pady=(8, 20), **pad)
-        self.default_status = "As mudanças são salvas e já valem no próximo ditado."
-        self.status = tk.Label(foot, text=self.default_status, bg=CREAM, fg=MUTED, font=(FONT, 9))
-        self.status.pack(side="left")
-        _btn(foot, "Salvar", self.save, True).pack(side="right")
-
+        self._tabs_row(body)
+        self.intro_box = self._intro(body)
         if self.settings is not None:
-            self._learn_card(w, pad)
-        self._table_card(w, pad)
-        self._test_card(w, pad)
+            self._settings_row(body)
+
+        bottom = tk.Frame(body, bg=WHITE)  # antes da lista: não some quando a janela fica baixa
+        bottom.pack(side="bottom", fill="x")
+        self._test_strip(bottom)
+        self.default_status = "Salvo sozinho. Já vale no próximo ditado."
+        self.status = tk.Label(bottom, text=self.default_status, bg=WHITE, fg=MUTED, font=(FONT, 9))
+        self.status.pack(anchor="w", pady=(6, 0))
+
+        self._list(body)
         w.bind("<Escape>", lambda e: w.destroy())
+        w.bind("<Delete>", lambda e: self.delete() if not isinstance(w.focus_get(), (tk.Entry, tk.Text)) else None)
+        w.bind("<MouseWheel>", self._wheel, add="+")
         self.refresh()
         _present(w, visible)
 
-    # cartão "Como o DictFlow aprende"
-    def _learn_card(self, w, pad):
-        c = _card(w, "Como o DictFlow aprende")
-        c.outer.pack(fill="x", pady=(0, 12), **pad)
+    # -- cabeçalho: abas, busca, ordem
+    def _tabs_row(self, body):
+        row = tk.Frame(body, bg=WHITE)
+        row.pack(fill="x", pady=(22, 0))
+        self.tab_ui = {}
+        for key, text in self.TABS:
+            cell = tk.Frame(row, bg=WHITE, cursor="hand2")
+            cell.pack(side="left", padx=(0, 26))
+            lbl = tk.Label(cell, text=text, bg=WHITE, fg=INK, font=(FONT, 11), cursor="hand2")
+            lbl.pack(pady=(0, 6))
+            bar = tk.Frame(cell, bg=WHITE, height=2)
+            bar.pack(fill="x")
+            for wdg in (cell, lbl, bar):
+                wdg.bind("<Button-1>", lambda e, k=key: self.set_tab(k))
+            self.tab_ui[key] = (lbl, bar)
+        right = tk.Frame(row, bg=WHITE)
+        right.pack(side="right", pady=(0, 6))
+        self.sort_btn = tk.Label(right, text="", bg=WHITE, fg=INK, font=(FONT, 10), cursor="hand2")
+        self.sort_btn.pack(side="right", padx=(12, 0))
+        self.sort_btn.bind("<Button-1>", lambda e: self.cycle_sort())
+        self.search_var = tk.StringVar()
+        search = _entry(right, self.search_var, width=22)
+        search.pack(side="right", ipady=4)
+        _placeholder(search, "Buscar")
+        self.search_var.trace_add("write", lambda *_: self.refresh())
+        tk.Frame(body, bg=BORDER, height=1).pack(fill="x")
+
+    def set_tab(self, key):
+        self.tab = key
+        self.refresh()
+
+    def cycle_sort(self):
+        keys = [k for k, _ in self.SORTS]
+        self.sort = keys[(keys.index(self.sort) + 1) % len(keys)]
+        self.refresh()
+
+    # -- cartão de explicação (com X)
+    def _intro(self, body):
+        card = RoundPanel(body, fill=CREAM, radius=16, pad=6, auto=True)
+        card.pack(fill="x", pady=(16, 0))
+        inner = tk.Frame(card.body, bg=CREAM)
+        inner.pack(fill="x", padx=16, pady=10)
+        tk.Label(inner, text="Corrija uma vez e o DictFlow aprende.", bg=CREAM, fg=INK,
+                 font=(FONT, 14, "bold")).pack(anchor="w")
+        tk.Label(inner, text="Corrija uma palavra digitando, ou adicione aqui, e nomes e termos que o ditado "
+                             f"erra passam a sair certos. As aprendidas sozinhas ficam marcadas com {self.AUTO_MARK}.",
+                 bg=CREAM, fg=MUTED, font=(FONT, 10), wraplength=700, justify="left").pack(anchor="w", pady=(4, 0))
+        close = tk.Label(card.body, text="✕", bg=CREAM, fg=INK, font=(FONT, 11), cursor="hand2")
+        close.place(relx=1.0, x=-14, y=8, anchor="ne")
+        close.bind("<Button-1>", lambda e: self.close_intro())
+        return card
+
+    def close_intro(self):
+        self.intro_box.pack_forget()
+
+    # -- aprendizado automático e atalho
+    def _settings_row(self, body):
+        row = tk.Frame(body, bg=WHITE)
+        row.pack(fill="x", pady=(12, 0))
         self.learn_var = tk.BooleanVar(value=bool(self.settings.get_auto_learn()))
-        self.learn_check = ttk.Checkbutton(c, text="Aprender sozinho quando eu corrigir digitando",
+        self.learn_check = ttk.Checkbutton(row, text="Aprender sozinho quando eu corrigir digitando",
                                            variable=self.learn_var, style="Spell.TCheckbutton",
                                            command=self.toggle_learn)
-        self.learn_check.pack(anchor="w")
-        self.learn_note = tk.Label(c, text="", bg=WHITE, fg=MUTED, font=(FONT, 9))
-        self.learn_note.pack(anchor="w")
+        self.learn_check.pack(side="left")
+        self.learn_note = tk.Label(row, text="", bg=WHITE, fg=MUTED, font=(FONT, 9))
+        self.learn_note.pack(side="left", padx=8)
+        self.hotkey_note = tk.Label(body, text="", bg=WHITE, fg=INK, font=(FONT, 9))
         if getattr(self.settings, "supports_hotkey", False):
-            row = tk.Frame(c, bg=WHITE)
-            row.pack(fill="x", pady=(8, 0))
-            tk.Label(row, text="Atalho para corrigir a última fala:", bg=WHITE, fg=INK, font=(FONT, 10)).pack(side="left")
+            _btn(row, "Padrão", self.reset_hotkey).pack(side="right")
+            _btn(row, "Mudar", self.change_hotkey).pack(side="right", padx=8)
             self.hotkey_chip = tk.Label(row, text="", bg=WHITE, fg=INK, font=(FONT, 10, "bold"), padx=10, pady=3,
                                         highlightthickness=1, highlightbackground=INK)
-            self.hotkey_chip.pack(side="left", padx=10)
-            _btn(row, "Mudar", self.change_hotkey).pack(side="left")
-            _btn(row, "Padrão", self.reset_hotkey).pack(side="left", padx=8)
-            self.hotkey_note = tk.Label(c, text="", bg=WHITE, fg=INK, font=(FONT, 9))
-            self.hotkey_note.pack(anchor="w", pady=(4, 0))
+            self.hotkey_chip.pack(side="right")
+            tk.Label(row, text="Atalho para corrigir a última fala:", bg=WHITE, fg=INK, font=(FONT, 10)).pack(
+                side="right", padx=(0, 8))
+            self.hotkey_note.pack(anchor="w")
             self.refresh_hotkey()
 
     def toggle_learn(self):
         try:
             self.settings.set_auto_learn(self.learn_var.get())
-            self.learn_note.config(text="Ligado." if self.learn_var.get() else "Desligado. Você ainda pode usar o atalho de correção.")
+            self.learn_note.config(text="Ligado." if self.learn_var.get() else "Desligado.")
         except Exception:
             self.learn_var.set(not self.learn_var.get())
             self.learn_note.config(text="Não consegui salvar a configuração.")
@@ -399,51 +598,77 @@ class SpellingWindow:
                                     if status == "busy" else "")
         self.refresh_hotkey()
 
-    # cartão "Suas trocas"
-    def _table_card(self, w, pad):
-        c = _card(w, "Suas trocas")
-        c.outer.pack(fill="both", expand=True, pady=(0, 12), **pad)
-        bar = tk.Frame(c, bg=WHITE)
-        bar.pack(fill="x", pady=(0, 8))
-        self.search_var = tk.StringVar()
-        search = _entry(bar, self.search_var)
-        search.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 12))
-        _placeholder(search, "Buscar…")
-        self.search_var.trace_add("write", lambda *_: self.refresh())
-        _btn(bar, "Excluir", self.delete).pack(side="right")
-        _btn(bar, "Editar", self.edit).pack(side="right", padx=8)
-        _btn(bar, "Nova troca", self.add, True).pack(side="right")
+    # -- lista: uma linha por palavra, separadores finos
+    def _list(self, body):
+        self.list_panel = RoundPanel(body, fill=WHITE, radius=14, pad=6, border=BORDER)
+        self.list_panel.pack(fill="both", expand=True, pady=(14, 0))
+        pb = self.list_panel.body
+        self.sb = ttk.Scrollbar(pb, orient="vertical", style="Spell.Vertical.TScrollbar")
+        self.cv = tk.Canvas(pb, bg=WHITE, highlightthickness=0, bd=0)
+        self.cv.configure(yscrollcommand=self._on_scroll)
+        self.sb.configure(command=self.cv.yview)
+        self.cv.pack(side="left", fill="both", expand=True)
+        self.inner = tk.Frame(self.cv, bg=WHITE)
+        self.cv.create_window((0, 0), window=self.inner, anchor="nw", tags="inner")
+        self.cv.bind("<Configure>", lambda e: self.cv.itemconfigure("inner", width=e.width))
+        self.inner.bind("<Configure>", lambda e: self.cv.configure(scrollregion=self.cv.bbox("all")))
+        self.empty = tk.Label(pb, text="", bg=WHITE, fg=MUTED, font=(FONT, 10), justify="center", wraplength=460)
 
-        frame = tk.Frame(c, bg=WHITE, highlightbackground=BORDER, highlightthickness=1)
-        frame.pack(fill="both", expand=True)
-        cols = ("right", "variants", "except", "enabled")
-        self.tree = ttk.Treeview(frame, columns=cols, show="headings", style="Spell.Treeview", selectmode="browse")
-        for col, t, wd, st in (("right", "Palavra certa", 150, False), ("variants", "Quando escrever…", 230, True),
-                               ("except", "Não trocar quando", 270, True), ("enabled", "Ativa", 60, False)):
-            self.tree.heading(col, text=t, anchor="center" if col == "enabled" else "w")
-            self.tree.column(col, width=wd, minwidth=50, stretch=st, anchor="center" if col == "enabled" else "w")
-        self.tree.tag_configure("odd", background=ZEBRA)
-        sb = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview, style="Spell.Vertical.TScrollbar")
-        self.tree.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.tree.pack(side="left", fill="both", expand=True)
-        self.tree.bind("<Double-1>", lambda e: self.edit())
-        self.empty = tk.Label(frame, text="", bg=WHITE, fg=MUTED, font=(FONT, 10), justify="center", wraplength=420)
+    def _on_scroll(self, a, b):
+        self.sb.set(a, b)
+        if float(a) <= 0 and float(b) >= 1:
+            self.sb.pack_forget()
+        elif not self.sb.winfo_ismapped():
+            self.sb.pack(side="right", fill="y", before=self.cv)
 
-    # cartão "Testar"
-    def _test_card(self, w, pad):
-        c = _card(w, "Testar")
-        c.outer.pack(fill="x", **pad)
-        self.test_var, self.after_var = tk.StringVar(), tk.StringVar()
-        e = _entry(c, self.test_var)
-        e.pack(fill="x", ipady=6)
-        _placeholder(e, "Digite uma frase…")
-        self.result = tk.Text(c, height=3, bg=WHITE, fg=INK, relief="flat", font=(FONT, 10), wrap="word",
-                              highlightthickness=0, padx=0, pady=0, cursor="arrow", takefocus=0)
-        self.result.pack(fill="x", pady=(8, 0))
-        self.result.tag_configure("muted", foreground=MUTED)
-        self.result.tag_configure("hit", font=(FONT, 10, "bold"), background=SOFT)
-        self.test_var.trace_add("write", lambda *_: self.update_test())
+    def _wheel(self, e):
+        if str(e.widget).startswith(str(self.list_panel)) and self.sb.winfo_ismapped():
+            self.cv.yview_scroll(-1 if e.delta > 0 else 1, "units")
+
+    def _build_row(self, i, r, last):
+        row = tk.Frame(self.inner, bg=WHITE, cursor="hand2")
+        line = tk.Frame(row, bg=WHITE)
+        line.pack(fill="x", padx=22, pady=12)
+        name = tk.Label(line, text=r["right"], bg=WHITE, fg=INK if r["enabled"] else MUTED, font=(FONT, 11))
+        name.pack(side="left")
+        parts = [name]
+        if row_origin(r) == "auto":
+            mark = tk.Label(line, text=self.AUTO_MARK, bg=WHITE, fg=INK, font=(FONT, 10))
+            mark.pack(side="left", padx=(8, 0))
+            parts.append(mark)
+        actions = tk.Frame(line, bg=WHITE)
+        for text, cmd in (("Excluir", self.delete), ("Editar", self.edit)):
+            link = tk.Label(actions, text=text, bg=WHITE, fg=INK, font=(FONT, 10, "underline"), cursor="hand2")
+            link.pack(side="right", padx=(14, 0))
+            link.bind("<Button-1>", lambda e, c=cmd: c())
+        detail = ", ".join(r["variants"])
+        detail = ("" if not detail else ("← " + (detail if len(detail) <= 56 else detail[:55] + "…")))
+        if not r["enabled"]:
+            detail = ("desativada  " + detail).strip()
+        dl = tk.Label(line, text=detail, bg=WHITE, fg=MUTED, font=(FONT, 9))
+        dl.pack(side="right")
+        parts.append(dl)
+        sep = tk.Frame(self.inner, bg=BORDER if not last else WHITE, height=1)
+        row.pack(fill="x")
+        sep.pack(fill="x")
+        for wdg in (row, line, *parts):
+            wdg.bind("<Button-1>", lambda e, k=i: self.select(k))
+            wdg.bind("<Double-1>", lambda e, k=i: (self.select(k), self.edit()))
+        self.row_ui[i] = {"row": row, "line": line, "parts": parts + [actions], "actions": actions, "detail": dl, "sep": sep}
+
+    def select(self, i):
+        self.sel = i if i in self.row_ui else None
+        for k, ui in self.row_ui.items():
+            on = k == self.sel
+            bg = SOFT if on else WHITE
+            for wdg in (ui["row"], ui["line"], *ui["parts"]):
+                wdg.config(bg=bg)
+            for child in ui["actions"].winfo_children():
+                child.config(bg=bg)
+            if on:
+                ui["actions"].pack(side="right", padx=(0, 14), before=ui["detail"])
+            else:
+                ui["actions"].pack_forget()
 
     # tabela ---------------------------------------------------------------
     def _load_rows(self):
@@ -473,44 +698,59 @@ class SpellingWindow:
             exc.append("depois: " + ", ".join(r["except_after"]))
         return " | ".join(exc)
 
-    def visible_indices(self, query=None):
-        """Índices (em self.rows) das trocas que contêm o texto buscado; busca vazia mostra todas."""
+    def visible_indices(self, query=None, tab=None, sort=None):
+        """Índices (em self.rows) mostrados: filtra pela aba e pela busca, na ordem escolhida."""
         q = (self.search_var.get() if query is None else query).strip().lower()
-        if not q:
-            return list(range(len(self.rows)))
+        tab, sort = tab or self.tab, sort or self.sort
         out = []
         for i, r in enumerate(self.rows):
-            hay = " ".join([r["right"], *r["variants"], self._exc_text(r)]).lower()
-            if q in hay:
-                out.append(i)
+            if tab != "all" and row_origin(r) != tab:
+                continue
+            if q and q not in " ".join([r["right"], *r["variants"], self._exc_text(r)]).lower():
+                continue
+            out.append(i)
+        if sort == "az":
+            out.sort(key=lambda i: (self.rows[i]["right"].casefold(), i))
+        else:
+            out.reverse()  # mais recentes primeiro (novas entradas ficam no fim do arquivo)
         return out
 
     def refresh(self):
-        keep = self.selected()
-        self.tree.delete(*self.tree.get_children())
-        shown = self.visible_indices()
-        for n, i in enumerate(shown):
-            r = self.rows[i]
-            self.tree.insert("", "end", iid=str(i), tags=("odd",) if n % 2 else (),
-                             values=(r["right"], ", ".join(r["variants"]), self._exc_text(r),
-                                     "✓" if r["enabled"] else "—"))
-        if keep is not None and keep in shown:
-            self.tree.selection_set(str(keep))
-        if shown:
+        keep = self.sel
+        for ui in self.row_ui.values():
+            ui["row"].destroy()
+            ui["sep"].destroy()
+        self.row_ui = {}
+        self.shown = self.visible_indices()
+        for n, i in enumerate(self.shown):
+            self._build_row(i, self.rows[i], n == len(self.shown) - 1)
+        for key, (lbl, bar) in self.tab_ui.items():
+            lbl.config(font=(FONT, 11, "bold") if key == self.tab else (FONT, 11), fg=INK if key == self.tab else MUTED)
+            bar.config(bg=INK if key == self.tab else WHITE)
+        self.sort_btn.config(text=f"{dict(self.SORTS)[self.sort]} ⇅")
+        self.select(keep if keep in self.shown else None)
+        if self.shown:
             self.empty.place_forget()
         else:
             q = self.search_var.get().strip()
-            self.empty.config(text=(f"Nada encontrado para ‘{q}’." if q and self.rows else
-                                    "Nenhuma troca ainda. Clique em ‘Nova troca’ ou corrija uma palavra digitando."))
+            if q and self.rows:
+                msg = f"Nada encontrado para ‘{q}’."
+            elif self.tab == "auto":
+                msg = "Nada aprendido sozinho ainda. Corrija uma palavra digitando e ela aparece aqui."
+            elif self.tab == "manual" and self.rows:
+                msg = "Nenhuma troca manual."
+            else:
+                msg = "Nenhuma troca ainda. Clique em ‘Adicionar’ ou corrija uma palavra digitando."
+            self.empty.config(text=msg)
             self.empty.place(relx=0.5, rely=0.5, anchor="center")
         self.update_test()
 
     def selected(self):
-        sel = self.tree.selection()
-        return int(sel[0]) if sel else None
+        return self.sel
 
+    # ações (todas gravam na hora) ----------------------------------------------
     def add(self):
-        EntryForm(self.window, {}, lambda v: (self.rows.append(v), self.refresh()), "Nova troca")
+        EntryForm(self.window, {}, lambda v: (self.rows.append(v), self.save()), "Nova troca")
 
     def edit(self):
         i = self.selected()
@@ -519,26 +759,58 @@ class SpellingWindow:
 
         def done(v):
             self.rows[i] = v
-            self.refresh()
+            self.save()
         EntryForm(self.window, self.rows[i], done, "Editar troca")
 
     def delete(self):
         i = self.selected()
         if i is not None:
             del self.rows[i]
-            self.refresh()
+            self.sel = None
+            self.save()
 
-    def save(self):
+    def import_file(self, path=None):
+        path = path or filedialog.askopenfilename(
+            parent=self.window, title="Importar trocas", filetypes=[("Texto", "*.txt *.csv"), ("Todos", "*.*")])
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:
+                rows, skipped = parse_import(f.read())
+        except (OSError, UnicodeDecodeError):
+            self._say("Não consegui ler esse arquivo.")
+            return
+        self.rows.extend(rows)
+        self.save(f"Importadas {len(rows)} trocas" + (f" ({skipped} linhas ignoradas)." if skipped else "."))
+
+    def _say(self, text):
+        self.status.config(text=text, fg=INK)
+        self.status.after(5000, lambda: self.status.winfo_exists() and self.status.config(
+            text=self.default_status, fg=MUTED))
+
+    def save(self, message="Salvo. Já vale no próximo ditado."):
         """Grava no arquivo e deixa o dicionário vivo do app já com as trocas."""
         added, edited, removed = self.diff()
         self.dictionary.apply_changes(added, edited, removed)  # sobre o estado atual: não apaga o que a voz aprendeu
+        self.sel = None
         self._load_rows()
         self.refresh()
-        self.status.config(text="Salvo. Já vale no próximo ditado.", fg=INK)
-        self.status.after(4000, lambda: self.status.winfo_exists() and self.status.config(
-            text=self.default_status, fg=MUTED))
+        self._say(message)
         if self.on_saved:
             self.on_saved()
+
+    # testar uma frase --------------------------------------------------------------
+    def _test_strip(self, parent):
+        self.test_var, self.after_var = tk.StringVar(), tk.StringVar()
+        e = _entry(parent, self.test_var)
+        e.pack(fill="x", ipady=6, pady=(12, 0))
+        _placeholder(e, "Testar uma frase…")
+        self.result = tk.Text(parent, height=3, bg=WHITE, fg=INK, relief="flat", font=(FONT, 10), wrap="word",
+                              highlightthickness=0, padx=0, pady=0, cursor="arrow", takefocus=0)
+        self.result.pack(fill="x", pady=(8, 0))
+        self.result.tag_configure("muted", foreground=MUTED)
+        self.result.tag_configure("hit", font=(FONT, 10, "bold"), background=SOFT)
+        self.test_var.trace_add("write", lambda *_: self.update_test())
 
     def update_test(self):
         # simula com as linhas da tela (mesmo as ainda não salvas), sem gravar nada
